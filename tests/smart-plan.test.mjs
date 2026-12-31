@@ -179,3 +179,74 @@ test('shows ambiguity and dangles instead of counting empty faces',async()=>{
   const a=lineAudit();Object.assign(a.lines,{areas_m2:[],ambiguous_faces:1,dangling_edges:2});
   assert.match(geometrySummary(a),/ملتبسة 1.*معلّقة 2.*لم تُستخلص/);
 });
+
+function fixture(){
+  const ids=['cad-form','file','access','run','confirmed','layer','unit','min','reference','results','summary','scope','rows','status','cancel','clear'];
+  const node=()=>({listeners:{},dataset:{},value:'',textContent:'',children:[],hidden:false,disabled:false,
+    addEventListener(k,f){this.listeners[k]=f;},replaceChildren(){this.children=[];},append(v){this.children.push(v);},
+    setAttribute(k,v){this[k]=v;},reset(){this.wasReset=true;}});
+  const nodes=Object.fromEntries(ids.map(id=>[id,node()]));
+  const form=nodes['cad-form'];
+  nodes.file.files=[sample];nodes.access.value='private';nodes.confirmed.checked=true;
+  nodes.layer.value='PARCEL';nodes.min.value='400';nodes.unit.value='1';nodes.reference.value='test';
+  let deliver,signal,calls=0;
+  const send=(_origin,_token,_body,_fetch,abort)=>{calls++;signal=abort;return new Promise(resolve=>{deliver=resolve;});};
+  const doc={getElementById:id=>nodes[id],createElement:node};
+  return {doc,send,nodes,form,calls:()=>calls,signal:()=>signal,
+    submit:()=>form.listeners.submit({preventDefault(){}}),
+    edit:id=>form.listeners.input({target:nodes[id]}),
+    done:()=>deliver({selected_layer:'PARCEL',skipped_polylines:0,analysis:{min_area_m2:400,counts:{pass:1,fail:0,needs_review:0},results:[{feature_index:0,status:'pass',area_m2:400,deficit_m2:0}]}})};
+}
+async function setupForm(){
+  const f=fixture();
+  const {bindReview}=await import('../smart-plan.mjs');
+  bindReview(f.doc,{hostname:'localhost'},f.send);
+  return f;
+}
+test('edit revokes confirmation',async()=>{
+  const f=await setupForm();f.edit('min');assert.equal(f.nodes.confirmed.checked,false);
+});
+test('edits remove previous measurements',async()=>{
+  const f=await setupForm();const p=f.submit();f.done();await p;assert.equal(f.nodes.rows.children.length,1);
+  f.edit('file');assert.equal(f.nodes.results.hidden,true);assert.equal(f.nodes.rows.children.length,0);
+});
+test('late responses cannot revive stale judgments',async()=>{
+  const f=await setupForm();const p=f.submit();f.edit('layer');f.done();await p;assert.equal(f.nodes.results.hidden,true);
+});
+test('cancel aborts the pending signal',async()=>{
+  const f=await setupForm();const p=f.submit();f.nodes.cancel.listeners.click();assert.ok(f.signal().aborted);
+  f.done();await p;assert.equal(f.nodes.run.disabled,false);
+});
+test('duplicate submit starts only one upload',async()=>{
+  const f=await setupForm();const p=f.submit();f.submit();assert.equal(f.calls(),1);f.done();await p;
+});
+test('token cleared before awaiting analysis',async()=>{
+  const f=await setupForm();const p=f.submit();assert.equal(f.nodes.access.value,'');f.done();await p;
+});
+test('reset discards private results and cancels pending upload',async()=>{
+  const f=await setupForm();const p=f.submit();f.nodes.clear.listeners.click();f.done();await p;
+  assert.ok(f.form.wasReset);assert.equal(f.nodes.scope.textContent,'');assert.equal(f.nodes.results.hidden,true);
+});
+test('report shows exact reference scale limit and filename',async()=>{
+  const f=await setupForm();const p=f.submit();f.done();await p;
+  for(const value of ['test.dxf','400','test','1 متر']) assert.ok(f.nodes.scope.textContent.includes(value));
+});
+test('explicit confirmation checked inside submission',async()=>{
+  const f=await setupForm();f.nodes.confirmed.checked=false;f.submit();assert.equal(f.calls(),0);
+});
+test('direction overrides blocked in layer and reference',()=>{
+  assert.throws(()=>buildPayload(sample,'Par\u202ecel',1,400,'test'));
+  assert.throws(()=>buildPayload(sample,'Parcel',1,400,'t\u2066est'));
+});
+test('numeric values match form bounds and decimal wire format',()=>{
+  for(const input of ['0x10','1e-20',true])assert.throws(()=>buildPayload(sample,'Parcel',input,400,'test'));
+  assert.equal(buildPayload(sample,'Parcel','1e-3','4e2','test').get('min_area_m2'),'400');
+});
+test('invalid JSON reported safely',async()=>{
+  await assert.rejects(submitPlan('http://127.0.0.1:8000','test-only',buildPayload(sample,'PARCEL',1,400,'test'),
+    async()=>new Response('private error body')),/استجابة غير متوقعة/);
+});
+test('rate limiting gives manual retry guidance',async()=>{
+  await assert.rejects(submitPlan('http://127.0.0.1:8000','test-only',buildPayload(sample,'PARCEL',1,400,'test'),
+    async()=>new Response('',{status:429})),/انتظر/);
+});

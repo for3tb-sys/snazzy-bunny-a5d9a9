@@ -83,10 +83,20 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
     counted[row.status]++;
   }
   if (!states.every(state=>counted[state]===a.counts[state])) invalid();
+  // A single layer cannot support both site measurements and parcel verdicts.
+  if (isSiteReview(result) && (counted.pass || counted.fail))
+    throw new Error('قد تمثل الطبقة حدود الموقع. تعذّر عرض أحكام القطع. اختر طبقة حدود القطع وأعد الفحص.');
   validateSpatial(a,invalid);
   geometrySummary(result.geometry_review);
   return result;
 }
+function isSiteReview(result) {
+  const layer=result.selected_layer.toLowerCase().replace(/[\s_-]+/gu,'');
+  return /site(?:boundary|poundary|bndy)|حدودالموقع/u.test(layer) ||
+    result.analysis.scope==='Possible site boundary; measurement only' ||
+    result.analysis.results.some(row=>row.reason==='Site boundary only');
+}
+
 export function formatArea(value, minimum) {
   if (value==null) return '—';
   const rounded=value.toFixed(2);
@@ -172,7 +182,7 @@ export function bindReview(document,location,send=submitPlan) {
           row.status==='needs_review'?describeReview(row):labels[row.status],formatArea(row.deficit_m2)]){
           const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);tr.append(td);}
         $('rows').append(tr);}
-      $('results').hidden=false;$('status').textContent=a.results.some(r=>r.reason==='Site boundary only')
+      $('results').hidden=false;$('status').textContent=isSiteReview(result)
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
         : diagnostic?'فحص جزئي. راجع تفاصيل العناصر خارج فحص المساحة.':completionText(result.skipped_polylines,a.counts.needs_review);
     } catch(error){if(active!==controller) return; $('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}

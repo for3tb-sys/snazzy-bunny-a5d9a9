@@ -473,3 +473,66 @@ test('missing data, conflict, failed review and measured outcomes remain distinc
     ['missing','verify','incomplete']);
   for(const status of ['pass','fail'])assert.equal(reviewState({status}),status);
 });
+
+import {checkMatrix,parcelRules,ruleSummary} from '../smart-plan.mjs';
+function matrixCase(){
+  const {result,data}=reportCase(),v=result.review;
+  data.set('rule_matrix','1');
+  const rules=Object.fromEntries(Object.entries(parcelRules).filter(([,r])=>['common',v.rule.id].includes(r.profile)));
+  const row=Object.entries(rules).map(([id,r])=>{
+    if(r.key==='rectangle')return {id,state:'pass',value:true};
+    if(r.key==='plot_area')return {id,state:'pass',value:400};
+    if(r.key.startsWith('angle_'))return {id,state:'excluded',value:null,reason:'regular'};
+    return {id,state:'missing',value:null};
+  });
+  v.checks={rules,profile:v.rule.id,version:1,roads_complete:false,rows:[row],
+    summary:{counts:{pass:2,fail:0,verify:0,incomplete:0,excluded:2,missing:8},applicable:10,decided:2,coverage:20,compliance:100}};
+  return {result,data};
+}
+test('rule matrix separates completeness from compliance, and excludes regular angle checks',async()=>{
+  const {result,data}=matrixCase();
+  await submitPlan('http://127.0.0.1:8000','test',data,async()=>Response.json(result));
+  const text=ruleSummary(result.review.checks);
+  assert.match(text,/100%/);assert.match(text,/20%/);
+});
+test('rejects rewritten thresholds, fabricated measurements, incomplete rows and inflated coverage',()=>{
+  for(const mutate of [m=>m.rows[0].pop(),m=>m.rows[0].push(m.rows[0][0]),
+    m=>m.summary.coverage=100,m=>m.summary.compliance=99,m=>m.summary.counts.missing--,
+    m=>m.rules['RYD-1010'].target=100,m=>m.rules['RYD-1010'].page=22,
+    m=>m.rows[0].find(x=>x.id==='RYD-1010').value=401,m=>m.rows[0].find(x=>x.id==='RYD-0948').value=false]){
+    const {result,data}=structuredMatrix();
+    mutate(result.review.checks);
+    assert.throws(()=>checkMatrix(result,data,()=>{throw Error('matrix');}));
+  }
+  function structuredMatrix(){
+    const {result,data}=matrixCase();
+    return {result:structuredClone(result),data};
+  }
+});
+test('rule export has an independent occurrence ledger',async()=>{
+  const {result}=matrixCase();
+  const xml=await workbook(result,[],[]).text();
+  assert.match(xml,/sheet4.xml/);assert.match(xml,/S093-02/);
+  assert.match(xml,/تطبيق الاشتراطات/);
+});
+
+import {numericDecision,numericEligible} from '../smart-plan.mjs';
+test('scoped catalog numeric comparisons guard units, routes, exceptions and alternative widths',()=>{
+  const rule={rule_id:'RYD-0291',unit:'م',operator:'=',value:[18,20,25],route:'FP',binding:true,
+    logic:{mode:'TEST',rule_id:'RYD-0291',route:'FP'}};
+  assert.equal(numericDecision(rule,'١٨','FP',true),'pass');
+  assert.equal(numericDecision(rule,'19','FP',true),'fail');
+  assert.equal(numericDecision(rule,'18','MP',true),'verify');
+  assert.equal(numericDecision(rule,'18','FP',false),'verify');
+  assert.equal(numericDecision(rule,'','FP',true),'missing');
+  for(const patch of [{notes:'review'},{exceptions:'exception'},{case_ids:['CF-25']},{formula:'a/b'}]){
+    assert.equal(numericEligible({...rule,...patch}),false);
+  }
+  assert.equal(numericDecision({...rule,operator:'>=',value:1.6},'١٫٦','FP',true),'pass');
+  assert.equal(numericDecision({...rule,operator:'>=',value:1,unit:'عدد'},'1.5','FP',true),'verify');
+});
+test('source polygon blocks substituted regularity and spurious angular exclusions',()=>{
+  const {result,data}=matrixCase();
+  result.review.rings[0]=[[0,0],[20,0],[21,20],[1,20],[0,0]];
+  assert.throws(()=>checkMatrix(result,data,()=>{throw Error('shape');}));
+});

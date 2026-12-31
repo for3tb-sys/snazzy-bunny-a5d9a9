@@ -72,3 +72,10 @@
 .cad-table [data-review-state=incomplete]{border-inline-start:4px solid #26354a}
 #agents{margin:1rem 0}
 #agent-list{padding-inline-start:1.5rem}
+#matrix{border:1px solid #b9d5ce;border-inline-start:5px solid #167865;padding:1rem;border-radius:12px;background:#f2faf8;margin-bottom:1rem}
+#rates{font-weight:700}
+.cad-shell code{display:block;overflow-wrap:anywhere}
+.cad-table p[data-rule]{padding:.5rem;border-inline-start:3px solid #9aaebb;font-size:.9rem;margin:.3rem 0;color:#23394b}
+.cad-table p[data-rule=fail]{background:#fff2f1;border-color:#b03242}
+.cad-table p[data-rule=pass]{border-color:#167865}
+@media print{.cad-table tr:has(details){break-inside:auto}.cad-table p[data-rule]{break-inside:avoid}}

@@ -98,6 +98,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
     throw new Error('قد تمثل الطبقة حدود الموقع. تعذّر عرض أحكام القطع. اختر طبقة حدود القطع وأعد الفحص.');
   validateSpatial(a,invalid);
   if(body.has("review_v2")) validateReview(result,body,invalid);
+  if(body.has('rule_matrix')) checkMatrix(result,body,invalid);
   geometrySummary(result.geometry_review);
   return result;
 }
@@ -168,7 +169,7 @@ export function bindReview(document,location,send=submitPlan) {
     const rows=$('rows').children;
     let shown=0;
     for(const tr of rows){
-      const match=!verdict || tr.dataset.status===verdict || tr.dataset.reviewState===verdict || tr.dataset.kinds.split(' ').includes(verdict);
+      const match=(verdict==='rule-fail'&&tr.dataset.failure==='true')||(verdict==='rule-pending'&&tr.dataset.pending==='true')||!verdict || tr.dataset.status===verdict || tr.dataset.reviewState===verdict || tr.dataset.kinds.split(' ').includes(verdict);
       tr.hidden=!match || (number!==null && Number(tr.dataset.number)!==number);
       if(!tr.hidden) shown++;
     }
@@ -225,6 +226,7 @@ export function bindReview(document,location,send=submitPlan) {
   }
   form.addEventListener('input',event=>{
     if(event.target===$('access')) return;
+    if($('roads-complete')&&[ $('file'),$('road-layer'),$('layer') ].includes(event.target)) $('roads-complete').checked=false;
     if(report && [ $('file'),$('layer') ].includes(event.target)){
       if(event.target===$('file')){
         $('site-layer').value='';$('road-layer').value='';
@@ -264,9 +266,12 @@ export function bindReview(document,location,send=submitPlan) {
       $('scope').textContent='الملف '+body.get('file').name+' | الطبقة '+result.selected_layer+
         ' | المقياس '+body.get('meters_per_unit')+' متر لكل وحدة | الحد '+a.min_area_m2+' م² | المرجع '+a.rule_reference+' — '+
         (diagnostic?' '+diagnostic:' عدد الخطوط المركبة المستبعدة '+result.skipped_polylines);
-      $('summary').textContent='إجمالي الفحص · مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+(result.review?.unit_hint===null?'':contactSummary(a.relationships));
+      $('summary').textContent='إجمالي فحص المساحة · مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+(result.review?.unit_hint===null?'':contactSummary(a.relationships));
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
+        const evaluated=result.review?.checks?.rows[row.feature_index]||[];
+        tr.dataset.failure=String(evaluated.some(x=>x.state==='fail'));
+        tr.dataset.pending=String(evaluated.some(x=>['missing','verify','incomplete'].includes(x.state)));
         tr.dataset.number=String(row.feature_index+1);
         tr.dataset.reviewState=reviewState(row);
         tr.dataset.kinds=(row.issues||[]).join(' ');
@@ -283,6 +288,7 @@ export function bindReview(document,location,send=submitPlan) {
             more.append(extra);
             td.append(more);
           }
+          if(tr.children.length===2 && evaluated.length) appendProvisions(document,td,result.review.checks,row.feature_index);
           tr.append(td);}
         $('rows').append(tr);}
       report?.render(result,body);
@@ -592,7 +598,7 @@ function referenceText(rule){
   if(!rule) return 'مقارنة بحد يدوي غير موثق من الدليل.';
   return 'دليل ضوابط وموجهات إعداد مخططات تقسيمات الأراضي بمدينة الرياض · نسخة 1.0 لسنة 2026 · المخطط العام · 3.2.8 · ص '+rule.page+
     ' · '+rule.source+' · '+rule.id+' · '+rule.label+' · الحد الأدنى '+rule.minimum+
-    ' م². يخص الفحص مساحة الأرض فقط. لم يُتحقق من سريان النسخة أو شروط العرض والفرز.';
+    ' م². هذا مرجع المساحة. راجع تفاصيل بقية البنود. لم يُتحقق من سريان النسخة.';
 }
 
 // Independent deterministic reviewers; no external model access or CAD transmission.
@@ -646,8 +652,10 @@ function drawPlan(doc,$,result){
     if(!ring) continue;
     const row=result.analysis.results[i],shape=make('polygon'),title=make('title');
     shape.setAttribute('points',ring.map(([x,y])=>(x-left)+','+(top-y)).join(' '));
-    shape.setAttribute('fill',({pass:'#167865',fail:'#b03242',verify:'#dc7921',missing:'#e6bb21',incomplete:'#26354a'})[reviewState(row)]);
-    title.textContent='صف '+(i+1)+' · '+stateLabels[reviewState(row)];
+    const matrix=result.review.checks;
+    const state=matrix?parcelState(matrix,i):reviewState(row);
+    shape.setAttribute('fill',({pass:'#167865',fail:'#b03242',verify:'#dc7921',missing:'#e6bb21',incomplete:'#26354a'})[state]);
+    title.textContent='صف '+(i+1)+' · '+(matrix?verdicts[state]:stateLabels[state]);
     shape.append(title);
     shape.onclick=()=>{
       const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
@@ -707,6 +715,16 @@ export function workbook(result,metadata,checks){
       ...a.results.flatMap(r=>(r.conflicts||[]).filter(c=>r.feature_index<c.feature_index)
         .map(c=>[r.feature_index+1,c.feature_index+1,conflictText(c)]))]]
   ];
+  const m=result.review?.checks;
+  if(m){
+    tables[0][1].push(['مؤشرات الأحكام',ruleSummary(m)]);
+    tables.push(['تطبيق الاشتراطات',[['صف الفحص','معرف البند','الاشتراط','المطلوب','المرصود','الوحدة','الحكم','الدليل أو السبب','القسم','الصفحة','المصدر'],
+      ...m.rows.flatMap((row,i)=>row.map(x=>{
+        const r=m.rules[x.id];
+        return [i+1,x.id,provisionNames[r.key],requiredText(r),typeof x.value==='boolean'?recorded(x,r):x.value,
+          r.unit,verdicts[x.state],ruleNote(x,r),r.section,r.page,r.source];
+      }))]]);
+  }
   const base='http://schemas.openxmlformats.org/',ns=base+'spreadsheetml/2006/main',
         rel=base+'officeDocument/2006/relationships',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.';
   const relations=links=>'<Relationships xmlns="'+base+'package/2006/relationships">'+links.map(([type,target],i)=>
@@ -760,12 +778,15 @@ function setupReport(doc,$){
       throw new Error('استخدم ملف DXF وأسماء طبقات مستقلة وواضحة للموقع والطرق والقطع.');
     if(site)body.set('site_layer',site);
     if(road)body.set('road_layer',road);
+    if(road&&$('roads-complete')?.checked)body.set('roads_complete','true');
+    body.set('rule_matrix','1');
     body.set('review_v2','true');body.set('profile',code);
     body.set('scope_confirmed',String($('in-scope').checked));
     body.set('parcel_confirmed',String($('parcels').checked));
   }
   function discard(){
     agents?.dispose();agents=null;
+    if($('matrix')){$('matrix').hidden=true;$('rates').textContent='';}
     $('evidence').hidden=true;
     for(const id of ['checks','plot','confidence','citation','advice'])$(id).replaceChildren();
     for(const id of ['zoom-in','zoom-out','zoom-reset','excel','pdf']) $(id).onclick=null;
@@ -773,6 +794,11 @@ function setupReport(doc,$){
   function render(result,body){
     const v=result.review,a=result.analysis,checks=audit(result);
     const when=new Date().toISOString();
+    if(v.checks){
+      $('matrix').hidden=false;
+      $('rates').textContent=ruleSummary(v.checks);
+    }
+    if($('legend'))$('legend').textContent=v.checks?'أسوأ حالة للبنود المفحوصة · أحمر مخالفة · داكن غير مكتمل · برتقالي للتحقق · أصفر نقص أدلة · أخضر اجتياز البنود المحسومة دون معلّقات':'فحص المساحة · أخضر مطابق للحد · أحمر أقل من الحد · برتقالي للمراجعة · أصفر نقص بيانات · داكن غير مكتمل';
     const citation=referenceText(v.rule)+(v.context?
       ' · الموقع '+(body.get('site_layer')||'غير محدد')+' · الطرق '+(body.get('road_layer')||'غير محددة')+
       (v.context.status==='checked'?' · التلامس لا يثبت صلاحية المدخل.':' · لم يكتمل التحقق من الطبقات المرجعية.'):' لم تُطلب مقارنة بطبقات الموقع والطرق.')+
@@ -780,13 +806,15 @@ function setupReport(doc,$){
     const source=body.get('file').name;
     $('citation').textContent=citation;
     const warnings=checks.filter(c=>!c.ok).length;
-    $('confidence').textContent='فحص أولي للمساحة فقط · '+kindLabel[v.kind]+' بحسب اسم الطبقة · '+result.reader+
+    $('confidence').textContent=(v.checks?'فحص أولي لبنود القطع · ':'فحص أولي للمساحة فقط · ')+kindLabel[v.kind]+' بحسب اسم الطبقة · '+result.reader+
       ' · '+when+' · '+(warnings?warnings+' من 10 فحوص آلية تتطلب الانتباه':'اجتازت البيانات الفحوص العشرة ضمن النطاق المحدد');
     for(const c of checks){
       const item=doc.createElement('li');
       item.textContent=c.name+' — '+c.note;item.dataset.ok=String(c.ok);$('checks').append(item);
     }
     const advice=[];
+    if(v.checks?.summary.counts.fail)advice.push('راجع صفوف المخالفات في تفاصيل البنود، حتى عند اجتياز حد المساحة.');
+    if(v.checks?.summary.counts.missing)advice.push('استكمل أدلة البنود المعلقة قبل تفسير نسبة الالتزام.');
     if(v.context?.status==='incomplete')advice.push('تحقق من إغلاق الطبقات المرجعية ونوع عناصرها وعددها.');
     if(!v.unit_hint) advice.push('اضبط وحدة الإدراج في الملف قبل إعادة الفحص.');
     if(!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)) advice.push('تحقق من طبقة حدود القطع.');
@@ -804,7 +832,7 @@ function setupReport(doc,$){
       folded.forEach(d=>d.open=false);
     };
     $('excel').onclick=()=>{
-      const meta=[['النطاق','فحص مساحة أولي فقط'],['الملف',source],['الطبقة',result.selected_layer],
+      const meta=[['النطاق',v.checks?'فحص بنود القطع المدعومة':'فحص مساحة أولي فقط'],['الملف',source],['الطبقة',result.selected_layer],
         ['وحدة بالمتر',Number(body.get('meters_per_unit'))],['الوقت UTC',when],['القارئ',result.reader],
         ['الدليل',citation],['مرجع الفحص',a.rule_reference],['إجمالي الفحص',$('summary').textContent],
         ['تفاصيل الفحص',$('scope').textContent],['التوصيات',$('advice').textContent]];
@@ -826,8 +854,57 @@ export async function readCatalog(file){
     throw new Error('الملف لا يطابق نسخة الفهرس المرتبطة بهذه القواعد. لم يتم استيراده.');
   const catalog=JSON.parse(new TextDecoder().decode(data));
   const cases=new Map(catalog.tables.conditions.map(c=>[c.case_id,c.condition]));
-  return catalog.tables.rules.map(r=>({...r,guards:r.case_ids.map(id=>cases.get(id)).filter(Boolean)}));
+  const logic=new Map(catalog.tables.logic.map(x=>[x.rule_id,x]));
+  return catalog.tables.rules.map(r=>({...r,logic:logic.get(r.rule_id),guards:r.case_ids.map(id=>cases.get(id)).filter(Boolean)}));
 }
+
+// Additional comparisons on individual verified catalog cards. These remain
+// separate from geometric coverage because their measurements are user supplied.
+export function numericEligible(r){
+  const logic=r.logic;
+  if(!r.binding||logic?.mode!=='TEST'||logic.rule_id!==r.rule_id||logic.route!==r.route||
+    r.case_ids?.length||r.exceptions||logic.numeric_guards?.length||logic.exception_gate||
+    r.formula||r.notes||!r.unit||!['>=','<=','>','=','BETWEEN'].includes(r.operator))return false;
+  if(Array.isArray(r.value))return ['=','BETWEEN'].includes(r.operator)&&r.value.every(Number.isFinite)&&
+    (r.operator==='='?r.value.length>0:r.value.length===2&&r.min_inclusive&&r.max_inclusive);
+  return r.operator!=='BETWEEN'&&Number.isFinite(r.value);
+}
+export function numericDecision(r,raw,route,confirmed){
+  if(!numericEligible(r)||!confirmed||!['MP','FP'].includes(route)||
+    !['ALL',route].includes(r.route))return 'verify';
+  const text=String(raw).trim().replace(/[٠-٩۰-۹]/gu,d=>String(d.charCodeAt(0)&15)).replace('٫','.');
+  if(!text)return 'missing';
+  if(!/^\d+(?:\.\d+)?$/.test(text))return 'verify';
+  const n=Number(text),target=r.value;
+  if(!Number.isFinite(n)||n>1e9||(r.unit==='عدد'&&!Number.isSafeInteger(n))||(r.unit==='%'&&n>100))return 'verify';
+  const pass=r.operator==='BETWEEN'?n>=target[0]&&n<=target[1]:
+    r.operator==='='?(Array.isArray(target)?target.includes(n):n===target):
+    r.operator==='>='?n>=target:r.operator==='>'?n>target:n<=target;
+  return pass?'pass':'fail';
+}
+function comparisonCard(doc,card,r,route){
+  const box=doc.createElement('fieldset'),legend=doc.createElement('legend');
+  legend.textContent='اختبار قياس يدوي مستقل عن نسب المخطط';
+  box.className='policy';box.append(legend);
+  const label=doc.createElement('label'),value=doc.createElement('input'),confirm=doc.createElement('input');
+  label.textContent='القياس بوحدة '+r.unit;
+  value.inputMode='decimal';value.maxLength=24;value.autocomplete='off';label.append(value);box.append(label);
+  confirm.type='checkbox';
+  const scope=doc.createElement('label');
+  scope.append(confirm);
+  scope.append(' راجعت شرط الانطباق ووحدة القياس ولا يوجد استثناء معلوم.');
+  box.append(scope);
+  const outcome=doc.createElement('p');
+  outcome.setAttribute('role','status');
+  const refresh=()=>{
+    const state=numericDecision(r,value.value,route,confirm.checked);
+    outcome.textContent=state==='verify'?'تحقق من القياس والنطاق قبل المقارنة.':state==='missing'?'أدخل القياس.':
+      verdicts[state]+' حسب القيمة المدخلة فقط · '+r.rule_id+' · ص '+r.page_pdf;
+  };
+  value.oninput=()=>{confirm.checked=false;refresh();};confirm.onchange=refresh;
+  box.append(outcome);card.append(box);
+}
+
 export function searchRules(rows,query,route,binding){
   const clean=s=>s.toLowerCase().replace(/[أإآ]/gu,'ا').replace(/[ً-ْـ]/gu,'').replace(/[٠-٩]/gu,n=>String(n.charCodeAt(0)-1632));
   const words=clean(query.trim()).split(/\s+/);
@@ -841,7 +918,8 @@ function bindCatalog(doc){
   const $=id=>doc.getElementById(id),list=$('catalog-items');
   let rows=[],page=0,version=0;
   function show(){
-    const filtered=searchRules(rows,$('catalog-query').value,$('catalog-route').value,$('binding-only').checked);
+    let filtered=searchRules(rows,$('catalog-query').value,$('catalog-route').value,$('binding-only').checked);
+    if($('numeric-only').checked) filtered=filtered.filter(numericEligible);
     const start=page*10;
     list.replaceChildren();
     $('catalog-total').textContent=rows.length?(filtered.length?'البنود '+(start+1)+' إلى '+Math.min(start+10,filtered.length)+' من '+filtered.length:'لا توجد نتائج'):'';
@@ -864,12 +942,13 @@ function bindCatalog(doc){
         };
         card.append(use);
       }
+      if(numericEligible(r)&&$('catalog-route').value)comparisonCard(doc,card,r,$('catalog-route').value);
       list.append(card);
     }
   }
   function clear(){
     version++;rows=[];page=0;$('catalog-file').value='';$('catalog-query').value='';
-    $('catalog-route').value='';$('binding-only').checked=false;show();
+    $('catalog-route').value='';$('binding-only').checked=false;$('numeric-only').checked=false;show();
   }
   $('catalog-file').onchange=async()=>{
     const file=$('catalog-file').files[0];clear();const id=version;
@@ -881,8 +960,183 @@ function bindCatalog(doc){
   $('clear').addEventListener('click',clear);
   $('previous').onclick=()=>{if(page>0){page--;show();}};
   $('next').onclick=()=>{page++;show();};
-  for(const key of ['catalog-query','catalog-route','binding-only'])$(key).oninput=()=>{page=0;show();};
+  for(const key of ['catalog-query','catalog-route','binding-only','numeric-only'])$(key).oninput=()=>{page=0;show();};
 }
+export const parcelRules={
+  "RYD-0935": {"profile": "common", "key": "road_edges", "op": ">=", "target": 1, "unit": "عدد", "page": 86, "section": "3.2.7 ب", "source": "S086-01", "cases": []},
+  "RYD-0948": {"profile": "common", "key": "rectangle", "op": "REQUIRED", "target": true, "unit": null, "page": 87, "section": "3.2.7 ب", "source": "S087-01", "cases": ["EX-18"]},
+  "RYD-0949": {"profile": "common", "key": "angle_max", "op": "<=", "target": 120, "unit": "°", "page": 87, "section": "3.2.7 ب", "source": "S087-02", "cases": ["EX-18", "CF-25"]},
+  "RYD-0950": {"profile": "common", "key": "angle_min", "op": ">=", "target": 60, "unit": "°", "page": 87, "section": "3.2.7 ب", "source": "S087-03", "cases": ["EX-18", "CF-25"]},
+  "RYD-0951": {"profile": "common", "key": "entrances", "op": ">=", "target": 1, "unit": "عدد", "page": 87, "section": "3.2.7 ب", "source": "S087-04", "cases": []},
+  "RYD-0952": {"profile": "common", "key": "collector_direct", "op": "PROHIBITED", "target": false, "unit": null, "page": 87, "section": "3.2.7 ب", "source": "S087-05", "cases": []},
+  "RYD-0953": {"profile": "common", "key": "junction_direct", "op": "PROHIBITED", "target": false, "unit": null, "page": 87, "section": "3.2.7 ب", "source": "S087-06", "cases": []},
+  "RYD-0975": {"profile": "RYD-0975", "key": "plot_area", "op": ">=", "target": 1000, "unit": "م²", "page": 92, "section": "3.2.8", "source": "S092-07", "cases": []},
+  "RYD-0976": {"profile": "RYD-0975", "key": "plot_width", "op": ">=", "target": 25, "unit": "م", "page": 92, "section": "3.2.8", "source": "S092-08", "cases": []},
+  "RYD-0977": {"profile": "RYD-0975", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-0978": {"profile": "RYD-0975", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-0990": {"profile": "RYD-0990", "key": "plot_area", "op": ">=", "target": 300, "unit": "م²", "page": 92, "section": "3.2.8", "source": "S092-17", "cases": []},
+  "RYD-0991": {"profile": "RYD-0990", "key": "plot_width", "op": ">=", "target": 10, "unit": "م", "page": 92, "section": "3.2.8", "source": "S092-18", "cases": []},
+  "RYD-0992": {"profile": "RYD-0990", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-0993": {"profile": "RYD-0990", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-0995": {"profile": "RYD-0995", "key": "plot_area", "op": ">=", "target": 300, "unit": "م²", "page": 92, "section": "3.2.8", "source": "S092-20", "cases": []},
+  "RYD-0996": {"profile": "RYD-0995", "key": "plot_width", "op": ">=", "target": 12, "unit": "م", "page": 92, "section": "3.2.8", "source": "S092-21", "cases": []},
+  "RYD-0997": {"profile": "RYD-0995", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-0998": {"profile": "RYD-0995", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-1000": {"profile": "RYD-1000", "key": "plot_area", "op": ">=", "target": 300, "unit": "م²", "page": 92, "section": "3.2.8", "source": "S092-23", "cases": []},
+  "RYD-1001": {"profile": "RYD-1000", "key": "plot_width", "op": ">=", "target": 12.5, "unit": "م", "page": 92, "section": "3.2.8", "source": "S092-24", "cases": []},
+  "RYD-1002": {"profile": "RYD-1000", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-1003": {"profile": "RYD-1000", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-1005": {"profile": "RYD-1005", "key": "plot_area", "op": ">=", "target": 300, "unit": "م²", "page": 92, "section": "3.2.8", "source": "S092-26", "cases": []},
+  "RYD-1006": {"profile": "RYD-1005", "key": "plot_width", "op": ">=", "target": 15, "unit": "م", "page": 92, "section": "3.2.8", "source": "S092-27", "cases": []},
+  "RYD-1007": {"profile": "RYD-1005", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-1008": {"profile": "RYD-1005", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 92, "section": "3.2.8", "source": "S092-09", "cases": []},
+  "RYD-1010": {"profile": "RYD-1010", "key": "plot_area", "op": ">=", "target": 400, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-02", "cases": []},
+  "RYD-1011": {"profile": "RYD-1010", "key": "plot_width", "op": "BETWEEN", "target": [20, 65], "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-03", "cases": []},
+  "RYD-1012": {"profile": "RYD-1010", "key": "units", "op": ">=", "target": 3, "unit": "عدد", "page": 93, "section": "3.2.8", "source": "S093-04", "cases": []},
+  "RYD-1013": {"profile": "RYD-1010", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 93, "section": "3.2.8", "source": "S093-05", "cases": []},
+  "RYD-1014": {"profile": "RYD-1010", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 93, "section": "3.2.8", "source": "S093-05", "cases": []},
+  "RYD-1028": {"profile": "RYD-1028", "key": "plot_area", "op": ">=", "target": 400, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-15", "cases": []},
+  "RYD-1029": {"profile": "RYD-1028", "key": "plot_width", "op": ">=", "target": 15, "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-16", "cases": []},
+  "RYD-1030": {"profile": "RYD-1028", "key": "units", "op": "=", "target": 1, "unit": "عدد", "page": 93, "section": "3.2.8", "source": "S093-17", "cases": []},
+  "RYD-1031": {"profile": "RYD-1028", "key": "subdivision", "op": "PROHIBITED", "target": false, "unit": null, "page": 93, "section": "3.2.8", "source": "S093-05", "cases": []},
+  "RYD-1032": {"profile": "RYD-1028", "key": "partition", "op": "PROHIBITED", "target": false, "unit": null, "page": 93, "section": "3.2.8", "source": "S093-05", "cases": []},
+  "RYD-1034": {"profile": "RYD-1034", "key": "plot_area", "op": ">=", "target": 400, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-19", "cases": []},
+  "RYD-1035": {"profile": "RYD-1034", "key": "plot_width", "op": ">=", "target": 20, "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-20", "cases": []},
+  "RYD-1037": {"profile": "RYD-1037", "key": "plot_area", "op": ">=", "target": 600, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-22", "cases": []},
+  "RYD-1038": {"profile": "RYD-1037", "key": "plot_width", "op": ">=", "target": 20, "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-23", "cases": []},
+  "RYD-1040": {"profile": "RYD-1040", "key": "plot_area", "op": ">=", "target": 1600, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-25", "cases": []},
+  "RYD-1041": {"profile": "RYD-1040", "key": "plot_width", "op": ">=", "target": 40, "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-26", "cases": []}
+};
+const provisionNames={plot_area:'مساحة القطعة',plot_width:'عرض القطعة',units:'عدد الوحدات',road_edges:'حدود متصلة بالطريق',
+  rectangle:'مستطيل أو مربع',angle_min:'أصغر زاوية داخلية',angle_max:'أكبر زاوية داخلية',entrances:'عدد المداخل',
+  collector_direct:'مدخل مباشر على طريق تجميعي',junction_direct:'مدخل مباشر عند تقاطع أو إشارة',
+  partition:'الفرز',subdivision:'التجزئة'};
+const verdicts={pass:'مطابق للبند',fail:'غير مطابق للبند',verify:'يحتاج تحققًا',missing:'دليل ناقص',incomplete:'فحص غير مكتمل',excluded:'مستبعد لعدم الانطباق'};
+const reasons={uncertain_turn:'نقطة شبه مستقيمة ضمن 0.05° من الاستقامة. راجع الرأس في ملف الرسم',geometry:'راجع صلاحية الحدود والتعارضات المكانية',scope:'تحقق من الوحدة ونوع الطبقة',
+  ambiguous:'بيانات متعارضة أو تسمية ملتبسة',partial:'تلامس جزئي مع الطريق',irregular:'يلزم تحديد الواجهة للقطعة غير المنتظمة',
+  reference:'تعذر فحص الطبقة المرجعية',spatial:'تعذر إكمال الفحص المكاني',
+  'EX-18':'يطبق فحص الزوايا على الشكل غير المنتظم','CF-25':'تعارض عند الحد بين النص والرسم',regular:'القطعة مستطيلة أو مربعة'};
+const declarations=['entrances','units','partition','subdivision','collector_direct','junction_direct'];
+function evidenceFor(r){
+  if(declarations.includes(r.key))return 'بيان صريح من MASAR_FACTS في DXF';
+  if(r.key==='road_edges')return 'أضلاع كاملة متصلة بحرم الطريق';
+  if(r.key==='plot_width')return 'أقصر واجهة كاملة لقطعة مستطيلة بعد تأكيد اكتمال الطرق';
+  return 'حساب من حدود المضلع';
+}
+function requiredText(r){
+  if(r.op==='REQUIRED')return 'مطلوب';
+  if(r.op==='PROHIBITED')return 'ممنوع';
+  return (r.op==='BETWEEN'?r.target.join(' – '):r.op+' '+r.target)+' '+r.unit;
+}
+function recorded(item,r){
+  if(item.value==null)return '—';
+  if(typeof item.value==='boolean')return item.value?'نعم':'لا';
+  return String(item.value)+' '+r.unit;
+}
+function validDecision(r,item){
+  const n=item.value;
+  if(n==null)return !['pass','fail'].includes(item.state);
+  if(typeof r.target==='boolean'){
+    if(typeof n!=='boolean')return false;
+  }else if(!Number.isFinite(n)||n<0||(r.unit==='عدد'&&!Number.isSafeInteger(n)))return false;
+  if(!['pass','fail'].includes(item.state))return true;
+  if(r.cases.includes('CF-25')&&Math.abs(n-r.target)<=1e-7)return false;
+  const ok=r.op==='BETWEEN'?n>=r.target[0]&&n<=r.target[1]:r.op==='>='?n>=r.target:r.op==='<='?n<=r.target:n===r.target;
+  return ok===(item.state==='pass');
+}
+// Independent orientation-aware reconstruction for checking backend angle claims.
+function checkCorners(ring){
+  const turns=[];
+  for(let i=0;i<ring.length-1;i++){
+    const [a,b]=ring[i===0?ring.length-2:i-1],[x,y]=ring[i],[c,d]=ring[i+1];
+    const dot=(x-a)*(c-x)+(y-b)*(d-y),cross=(x-a)*(d-y)-(y-b)*(c-x);
+    if(dot>0&&Math.abs(cross)<=Math.abs(dot)*1e-12)continue;
+    turns.push(Math.atan2(cross,dot)*180/Math.PI);
+  }
+  const sign=turns.reduce((n,x)=>n+x,0)>0?1:-1;
+  const angles=turns.map(t=>180-t*sign);
+  return {rectangle:angles.length===4&&angles.every(a=>Math.abs(a-90)<1e-8),
+    angle_min:Math.min(...angles),angle_max:Math.max(...angles),
+    ambiguous:angles.some(a=>Math.abs(180-a)<=0.05)};
+}
+
+export function checkMatrix(result,body,invalid){
+  const v=result.review,m=v.checks,profile=body.get('profile');
+  if(!profile){if(m)invalid();return;}
+  if(!m||m.version!==1||m.profile!==profile||!m.rules||!m.summary?.counts||!Array.isArray(m.rows)||
+     m.rows.length!==result.analysis.results.length||m.roads_complete!==Boolean(body.get('road_layer')&&body.get('roads_complete')==='true'))invalid();
+  const codes=Object.keys(parcelRules).filter(id=>['common',profile].includes(parcelRules[id].profile));
+  if(codes.length!==Object.keys(m.rules).length)invalid();
+  for(const id of codes){
+    const r=m.rules[id];
+    if(!r||Object.entries(parcelRules[id]).some(([key,value])=>JSON.stringify(r[key])!==JSON.stringify(value)))invalid();
+  }
+  const count={pass:0,fail:0,verify:0,incomplete:0,missing:0,excluded:0};
+  for(const [i,row] of m.rows.entries()){
+    if(!Array.isArray(row)||row.length!==codes.length||new Set(row.map(x=>x?.id)).size!==codes.length)invalid();
+    const a=result.analysis.results[i],ring=v.rings[i],ctx=v.context?.rows?.[i];
+    const shape=ring?checkCorners(ring):null;
+    for(const item of row){
+      if(!item||!codes.includes(item.id)||!Object.hasOwn(count,item.state)||!validDecision(m.rules[item.id],item))invalid();
+      const r=m.rules[item.id];
+      if(item.state==='excluded'){
+        if(!shape||shape.ambiguous)invalid();
+        if(r.key==='rectangle'){
+          if(shape.rectangle||item.reason!=='EX-18')invalid();
+        }else if(!['angle_min','angle_max'].includes(r.key)||!shape.rectangle||item.reason!=='regular')invalid();
+      }
+      if(['pass','fail'].includes(item.state)){
+        if(!v.unit_hint||!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)||!ring||
+           !result.analysis.relationships.complete||a.issues?.length||ctx?.outside||ctx?.road_overlap||v.context?.status==='incomplete')invalid();
+        if(shape.ambiguous&&['angle_min','angle_max','rectangle','road_edges','plot_width'].includes(r.key))invalid();
+        if(r.key==='rectangle'&&(!shape.rectangle||item.value!==true))invalid();
+        if(['angle_min','angle_max'].includes(r.key)&&(shape.rectangle||Math.abs(item.value-shape[r.key])>1e-7))invalid();
+        if(r.key==='plot_width'&&!shape.rectangle)invalid();
+        if(r.key==='plot_area'&&Math.abs(item.value-checkArea(ring))>Math.max(1e-7,item.value*1e-8))invalid();
+        if(r.key==='plot_width'&&(!m.roads_complete||!ctx||ctx.partial_edge||ctx.shortest_edge!==item.value))invalid();
+        if(r.key==='road_edges'&&(!ctx||ctx.partial_edge||ctx.full_edges!==item.value||(!item.value&&!m.roads_complete)))invalid();
+        if(declarations.includes(r.key)&&result.reader!=='dxf')invalid();
+      }
+      count[item.state]++;
+    }
+  }
+  const decided=count.pass+count.fail,applicable=m.rows.length*codes.length-count.excluded;
+  const s=m.summary;
+  if(Object.keys(count).some(k=>count[k]!==s.counts[k])||s.decided!==decided||s.applicable!==applicable)invalid();
+  for(const [ratio,n,d] of [[s.compliance,count.pass,decided],[s.coverage,decided,applicable]]){
+    if(d?(!Number.isFinite(ratio)||Math.abs(ratio-100*n/d)>0.005001):ratio!==null)invalid();
+  }
+}
+function rate(n){return n===null?'غير محسوبة':n+'%';}
+export function ruleSummary(m){
+  const s=m.summary,n=s.counts;
+  return 'الالتزام بين الأحكام المحسومة '+rate(s.compliance)+' ('+n.pass+' من '+s.decided+') · تغطية الفحص '+rate(s.coverage)+
+    ' ('+s.decided+' من '+s.applicable+') · مخالفات '+n.fail+' · نقص أدلة '+n.missing+' · للتحقق '+n.verify+
+    ' · غير مكتملة '+n.incomplete+' · مستبعدة '+n.excluded;
+}
+function parcelState(m,i){
+  const row=m.rows[i];
+  return ['fail','incomplete','verify','missing','pass'].find(k=>row.some(x=>x.state===k))||'verify';
+}
+function ruleNote(x,r){
+  return reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
+}
+function appendProvisions(doc,cell,m,i){
+  const panel=doc.createElement('details'),title=doc.createElement('summary');
+  const row=m.rows[i],fail=row.filter(x=>x.state==='fail').length,open=row.filter(x=>['verify','missing','incomplete'].includes(x.state)).length;
+  title.textContent='تفاصيل البنود · مخالفات '+fail+' · معلّقة '+open;
+  panel.append(title);
+  const details=doc.createElement('div');
+  for(const x of row){
+    const r=m.rules[x.id],p=doc.createElement('p');
+    p.dataset.rule=x.state;
+    p.textContent=provisionNames[r.key]+' · '+verdicts[x.state]+' · المطلوب '+requiredText(r)+' · المرصود '+recorded(x,r)+
+      ' · '+ruleNote(x,r)+' · '+x.id+' · ص '+r.page+' · '+r.source;
+    details.append(p);
+  }
+  panel.append(details);cell.append(panel);
+}
+
 if(typeof document!=='undefined'){
   bindReview(document,window.location);
   bindCatalog(document);

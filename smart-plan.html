@@ -2,18 +2,20 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>مسار APC | فحص المخططات</title>
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
-<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="smart-plan.css?v=review2">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="smart-plan.css?v=rules3">
 </head><body><main class="cad-shell">
 <header><a href="index.html">مسار APC</a><span class="cad-pill">فحص أولي | CAD</span></header>
-<section class="cad-intro"><h1>فحص مساحات قطع الأراضي</h1>
+<section class="cad-intro"><h1>فحص اشتراطات قطع الأراضي</h1>
 <p>ارفع مخطط DWG أو DXF تجريبيًا وحدد طبقة القطع ووحدة الرسم والاشتراط المراد اختباره. يفحص مسار المساحة والعلاقات بين المضلعات المدعومة. الأشكال المستنتجة من الخطوط المنفصلة للمراجعة فقط. لا تُعدّ النتائج اعتمادًا عمرانيًا.</p></section>
 <details class="cad-card" id="catalog">
 <summary>مكتبة اشتراطات الرياض · بحث ومراجعة الأدلة</summary>
-<p>اختر ملف Riyadh_Rules.json من جهازك لعرض البنود والصفحات وشروط التطبيق. يبقى الملف داخل المتصفح. يقتصر تطبيق القواعد تلقائيًا على فئات المساحة المفعّلة.</p>
+<p>اختر ملف Riyadh_Rules.json من جهازك لعرض البنود والصفحات وشروط التطبيق. يبقى الملف داخل المتصفح. يطبق المحرك البنود المدعومة بحسب فئة القطع والأدلة المتاحة.</p>
 <label for="catalog-file">نسخة الدليل المفهرسة</label><input type="file" id="catalog-file" accept=".json">
 <div class="cad-grid"><label>بحث بالمعرّف أو النص<input type="search" id="catalog-query" maxlength="160" autocomplete="off"></label>
 <label>نطاق البحث<select id="catalog-route"><option value="">كل المسارات</option><option value="MP">المخطط العام والمشترك</option><option value="FP">الإطار التنظيمي والمشترك</option></select></label></div>
 <label><input type="checkbox" id="binding-only"> المتطلبات والمحظورات فقط</label>
+<label><input type="checkbox" id="numeric-only"> البنود المتاحة للمقارنة الرقمية اليدوية فقط</label>
+<p>اختر مسارًا وافتح بطاقة البند لاختبار قياس محدد. هذه المقارنات منفصلة عن فحص الرسم.</p>
 <p id="catalog-total" role="status"></p><div id="catalog-items"></div>
 <div class="cad-actions"><button id="previous" type="button" disabled>السابق</button><button id="next" type="button" disabled>التالي</button><button type="button" id="remove-catalog">مسح المكتبة من الصفحة</button></div>
 </details>
@@ -21,7 +23,7 @@
 <form id="cad-form" autocomplete="off">
 <label for="access">رمز الدخول الخاص بالمنصة</label><input id="access" type="password" required autocomplete="off" placeholder="يُضبط لدى مسؤول المنصة">
 <label for="file">ملف CAD (حتى 25 MiB)</label><input id="file" type="file" accept=".dwg,.dxf" required>
-<fieldset class="policy"><legend>مرجع فحص المساحة</legend>
+<fieldset class="policy"><legend>مرجع الفحص</legend>
 <label for="profile">فئة القطع في الطبقة</label>
 <select id="profile"><option value="">حد يدوي للمقارنة فقط</option></select>
 <p id="basis" aria-live="polite">اختر فئة من دليل الرياض أو استخدم حدًا يدويًا.</p>
@@ -35,9 +37,14 @@
 <p>استخدم طبقات مستقلة من مضلعات LWPOLYLINE مغلقة مستقيمة، ومضلعًا واحدًا للموقع. تنطبق المراجعة المكانية حتى 500 عنصر ضمن سعة العرض. طول التلامس لا يثبت وجود مدخل نظامي.</p>
 <div class="cad-grid"><label>طبقة حدود الموقع<input id="site-layer" maxlength="255"></label><label>طبقة مضلعات الطرق<input id="road-layer" maxlength="255"></label></div>
 </details>
+<label class="cad-confirm"><input id="roads-complete" type="checkbox"> تحققت من أن طبقة الطرق تمثّل كامل حرم الطرق المحيطة بالقطع. يلزم ذلك لحسم العرض أو غياب الاتصال.</label>
+<details class="policy"><summary>كيف يقرأ المحرك بيانات الوحدات والمداخل؟</summary>
+<p>اختياري لملفات DXF. أضف عنصر TEXT واحدًا داخل كل قطعة في طبقة MASAR_FACTS. استخدم الأعداد للوحدات والمداخل، و1 لوجود الفعل و0 لغيابه. اترك أي حقل مجهول خارج النص.</p>
+<code dir="ltr">units=3;entrances=1;subdivision=0;partition=0</code>
+<p>تعني subdivision التجزئة وpartition الفرز. يشير collector_direct إلى مدخل مباشر على طريق تجميعي وjunction_direct إلى مدخل مباشر عند تقاطع أو إشارة. هذه بيانات مصرّح بها في الرسم وتتطلب مراجعة أصل المستند.</p></details>
 <label class="cad-confirm"><input id="parcels" type="checkbox"> تحققت من أن الطبقة تضم حدود قطع الأراضي فقط. اترك الخيار فارغًا إذا لم تتأكد، وستظهر النتائج للمراجعة.</label>
 <label class="cad-confirm"><input id="confirmed" type="checkbox" required> أؤكد الوحدات والطبقة ومرجع الاشتراط، وأن الملف مسموح باستخدامه.</label>
-<div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
+<div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع المخطط وفحص الاشتراطات</button>
 <button type="button" id="cancel" class="btn" hidden>إيقاف الانتظار</button>
 <button type="button" id="clear" class="btn">مسح البيانات والنتائج</button></div>
 </form><p role="status" id="status" aria-live="polite"></p>
@@ -51,6 +58,7 @@
 </div></section>
 <section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div>
 <section id="evidence" hidden>
+<section id="matrix" hidden><h3>نتائج الاشتراطات لكل قطعة</h3><p id="rates"></p><p>وحدة العد هي بند واحد على قطعة واحدة. النسب تخص البنود المدعومة والمضلعات المستخرجة فقط. لا تدخل الحالات المعلّقة في نسبة الالتزام. افتح تفاصيل البنود في صف القطعة لمعرفة الدليل والسبب.</p></section>
 <h3>الدليل ونطاق التحقق</h3><p id="citation"></p>
 <p id="confidence"></p><ul id="checks"></ul>
 <figure id="drawing"><figcaption>حدود الرسم · اختر مضلعًا للانتقال إلى صفه</figcaption>
@@ -68,7 +76,7 @@
 <div class="review-tools">
 <label for="verdict">تصفية النتائج
 <select id="verdict">
-<option value="">كل النتائج</option><option value="fail">أقل من الحد</option>
+<option value="">كل النتائج</option><option value="rule-fail">مخالفة في أي بند</option><option value="rule-pending">بنود معلّقة</option><option value="fail">أقل من الحد</option>
 <option value="needs_review">يحتاج مراجعة</option><option value="pass">مطابق للحد</option>
 <optgroup label="أسباب المراجعة"><option value="missing">بيانات ناقصة</option><option value="verify">يحتاج تحققًا</option><option value="incomplete">نتيجة غير مكتملة</option></optgroup>
 <optgroup label="تعارضات الحدود">
@@ -80,5 +88,5 @@
 <button id="all-rows" type="button">عرض الكل</button>
 </div>
 <p role="status" id="row-total"></p>
-<div class="cad-table"><table><thead><tr><th>رقم الصف</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
-</main><script type="module" src="smart-plan.mjs?v=review2"></script></body></html>
+<div class="cad-table"><table><thead><tr><th>رقم الصف</th><th>المساحة (م²)</th><th>فحص المساحة وتفاصيل البنود</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+</main><script type="module" src="smart-plan.mjs?v=rules3"></script></body></html>

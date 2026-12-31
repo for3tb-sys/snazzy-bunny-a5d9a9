@@ -22,6 +22,20 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   if (!['https://planning-ai-backend.onrender.com','http://127.0.0.1:8000'].includes(origin))
     throw new Error('عنوان الخادم غير معتمد');
   const res=await fetcher(origin+'/smart-plan/import-cad',{method:'POST',headers:{Authorization:'Bearer '+token.trim()},body,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(150000)});
+  if (res.status===422) {
+    const d=(await res.json().catch(()=>null))?.detail;
+    if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
+      throw new Error('تختلف الوحدة المدخلة عن وحدة الإدراج في الملف ('+d.meters_per_unit+' متر لكل وحدة). تحقّق من مقياس الرسم قبل إعادة الفحص.');
+    if (d?.code==='non_plan_layer')
+      throw new Error('يشير الاسم إلى طبقة الجدول أو مفتاح الرسم. اختر طبقة حدود القطع.');
+    if (d?.code==='no_supported_boundaries' && Array.isArray(d.layers)) {
+      const layers=d.layers.slice(0,30).filter(n=>typeof n==='string' && n.length<=255 && n.trim() &&
+        !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(n));
+      throw new Error(layers.length
+        ? 'لم نجد حدودًا مدعومة في الطبقة المختارة. تحقّق من أسماء الطبقات التالية قبل اختيار إحداها، فقد تشمل حدود الموقع. '+layers.join('، ')
+        : 'لم نجد مضلعات مغلقة مستقيمة مدعومة. تحقّق من طبقة الرسم ونوع العناصر.');
+    }
+  }
   if (!res.ok) throw new Error(({401:'رمز الدخول غير صحيح',413:'الملف كبير جدًا',415:'صيغة الملف غير مدعومة',422:'تعذر قراءة الملف أو الطبقة أو المدخلات',503:'الخادم غير جاهز أو المحول غير مفعّل'})[res.status] || 'تعذر إتمام التحليل ('+res.status+')');
   const result=await res.json();
   const a=result?.analysis;
@@ -40,6 +54,9 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   const counted={pass:0,fail:0,needs_review:0};
   for (const [index,row] of a.results.entries()) {
     if (!row || row.feature_index!==index || !states.includes(row.status)) invalid();
+    if (row.reason==='Site boundary only') {
+      if (row.status!=='needs_review' || !validNumber(row.measured_area_m2) || row.measured_area_m2===0) invalid();
+    } else if (row.measured_area_m2!=null) invalid();
     if (row.status==='needs_review') {
       if (row.area_m2!==null || row.deficit_m2!=null) invalid();
     } else {
@@ -68,6 +85,7 @@ export function formatArea(value, minimum) {
 
 export function reviewLabel(reason) {
   switch (reason) {
+    case 'Site boundary only': return 'حدود الموقع المحتملة — قياس فقط، دون حكم على القطع';
     case 'Duplicate parcel boundary': return 'يحتاج مراجعة — حدود قطعة مكررة';
     case 'Repeated parcel vertex': return 'يحتاج مراجعة — رأس مكرر في حدود القطعة';
     case 'Invalid polygon topology': return 'يحتاج مراجعة — مضلع غير صالح';
@@ -95,11 +113,13 @@ if (typeof document!=='undefined') {
       $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review;
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
-        for(const val of [row.feature_index+1,formatArea(row.area_m2,a.min_area_m2),
+        for(const val of [row.feature_index+1,formatArea(row.area_m2??row.measured_area_m2,a.min_area_m2),
           row.status==='needs_review'?reviewLabel(row.reason):labels[row.status],formatArea(row.deficit_m2)]){
           const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);tr.append(td);}
         $('rows').append(tr);}
-      $('results').hidden=false;$('status').textContent=completionText(result.skipped_polylines,a.counts.needs_review);
+      $('results').hidden=false;$('status').textContent=a.results.some(r=>r.reason==='Site boundary only')
+        ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
+        : completionText(result.skipped_polylines,a.counts.needs_review);
     } catch(error){$('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
     finally{button.disabled=false;$('access').value='';}
   });

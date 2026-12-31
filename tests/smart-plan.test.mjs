@@ -75,3 +75,30 @@ test('partial coverage is explicit',async()=>{
   assert.match(completionText(0,1),/مراجعة/);
   assert.match(completionText(0,0),/اكتمل/);
 });
+
+function rejectCad(detail) {
+  const body=buildPayload(sample,'PARCEL',1,400,'test');
+  return submitPlan('http://127.0.0.1:8000','test-only',body,
+    async()=>Response.json({detail},{status:422}));
+}
+test('offers candidate layers without echoing arbitrary errors',async()=>{
+  await assert.rejects(rejectCad({code:'no_supported_boundaries',layers:['BOUNDARY']}),/BOUNDARY/);
+  await assert.rejects(rejectCad({code:'no_supported_boundaries',layers:['bad\u202ename']}),e=>!e.message.includes('bad'));
+  await assert.rejects(rejectCad('internal stack'),e=>!e.message.includes('stack'));
+});
+test('warns on conflicting unit hints',async()=>{
+  await assert.rejects(rejectCad({code:'unit_conflict',meters_per_unit:0.001}),/0\.001/);
+});
+test('explains non-plan layer rejection',async()=>{
+  await assert.rejects(rejectCad({code:'non_plan_layer'}),/الجدول/);
+});
+test('site boundary gets a distinct measurement label',async()=>{
+  const {reviewLabel}=await import('../smart-plan.mjs');
+  assert.match(reviewLabel('Site boundary only'),/حدود الموقع/);
+  const row={status:'needs_review',area_m2:null,deficit_m2:null,reason:'Site boundary only',measured_area_m2:1200};
+  assert.equal((await screen(row)).analysis.results[0].measured_area_m2,1200);
+});
+test('rejects misleading measurement fields',async()=>{
+  await assert.rejects(screen({measured_area_m2:1200}),/استجابة غير متوقعة/);
+  await assert.rejects(screen({status:'needs_review',area_m2:null,deficit_m2:null,reason:'Site boundary only',measured_area_m2:-1}),/استجابة غير متوقعة/);
+});

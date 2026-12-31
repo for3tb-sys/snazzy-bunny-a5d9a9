@@ -7,14 +7,31 @@
 <header><a href="index.html">مسار APC</a><span class="cad-pill">فحص أولي | CAD</span></header>
 <section class="cad-intro"><h1>فحص مساحات قطع الأراضي</h1>
 <p>ارفع مخطط DWG أو DXF تجريبيًا وحدد طبقة القطع ووحدة الرسم والاشتراط المراد اختباره. يفحص مسار المساحة والعلاقات بين المضلعات المدعومة. الأشكال المستنتجة من الخطوط المنفصلة للمراجعة فقط. لا تُعدّ النتائج اعتمادًا عمرانيًا.</p></section>
+<details class="cad-card" id="catalog">
+<summary>مكتبة اشتراطات الرياض · بحث ومراجعة الأدلة</summary>
+<p>اختر ملف Riyadh_Rules.json من جهازك لعرض البنود والصفحات وشروط التطبيق. يبقى الملف داخل المتصفح. يقتصر تطبيق القواعد تلقائيًا على فئات المساحة المفعّلة.</p>
+<label for="catalog-file">نسخة الدليل المفهرسة</label><input type="file" id="catalog-file" accept=".json">
+<div class="cad-grid"><label>بحث بالمعرّف أو النص<input type="search" id="catalog-query" maxlength="160" autocomplete="off"></label>
+<label>نطاق البحث<select id="catalog-route"><option value="">كل المسارات</option><option value="MP">المخطط العام والمشترك</option><option value="FP">الإطار التنظيمي والمشترك</option></select></label></div>
+<label><input type="checkbox" id="binding-only"> المتطلبات والمحظورات فقط</label>
+<p id="catalog-total" role="status"></p><div id="catalog-items"></div>
+<div class="cad-actions"><button id="previous" type="button" disabled>السابق</button><button id="next" type="button" disabled>التالي</button><button type="button" id="remove-catalog">مسح المكتبة من الصفحة</button></div>
+</details>
 <section class="cad-card"><h2>بيانات الفحص</h2><p>لا ترفع مخططات سرية أو بيانات شخصية قبل اعتماد ضوابط الاستضافة وحماية البيانات. الاختبار لا يستدعي الذكاء الاصطناعي المدفوع.</p>
 <form id="cad-form" autocomplete="off">
 <label for="access">رمز الدخول الخاص بالمنصة</label><input id="access" type="password" required autocomplete="off" placeholder="يُضبط لدى مسؤول المنصة">
 <label for="file">ملف CAD (حتى 25 MiB)</label><input id="file" type="file" accept=".dwg,.dxf" required>
+<fieldset class="policy"><legend>مرجع فحص المساحة</legend>
+<label for="profile">فئة القطع في الطبقة</label>
+<select id="profile"><option value="">حد يدوي للمقارنة فقط</option></select>
+<p id="basis" aria-live="polite">اختر فئة من دليل الرياض أو استخدم حدًا يدويًا.</p>
+<label class="cad-confirm" id="scope-label" hidden><input id="in-scope" type="checkbox"> أؤكد أن المشروع تقسيم سكني جديد أو إعادة تخطيط داخل النطاق العمراني للرياض، في مسار المخطط العام حتى الاعتماد الأولي، خارج مناطق الأكواد الخاصة، وأن الفئة تنطبق على كل القطع المحددة.</label>
+</fieldset>
 <div class="cad-grid"><div><label for="layer">اسم طبقة القطع (حساس لحالة الأحرف)</label><input id="layer" value="PARCEL" required maxlength="255"></div>
 <div><label for="unit">عدد الأمتار لكل وحدة رسم</label><input id="unit" type="number" step="any" min="0.000000001" max="1000" value="1" required></div>
-<div><label for="min">أقل مساحة (م²)</label><input id="min" type="number" step="any" min="0.000000001" max="1000000000" value="400" required></div>
+<div><label for="min">أقل مساحة (م²)</label><input id="min" type="number" step="any" min="0.000000001" max="1000000000" placeholder="أدخل الحد" required></div>
 <div><label for="reference">مرجع الاشتراط</label><input id="reference" maxlength="500" required placeholder="مثال: اشتراط افتراضي للاختبار"></div></div>
+<label class="cad-confirm"><input id="parcels" type="checkbox"> تحققت من أن الطبقة تضم حدود قطع الأراضي فقط. اترك الخيار فارغًا إذا لم تتأكد، وستظهر النتائج للمراجعة.</label>
 <label class="cad-confirm"><input id="confirmed" type="checkbox" required> أؤكد الوحدات والطبقة ومرجع الاشتراط، وأن الملف مسموح باستخدامه.</label>
 <div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
 <button type="button" id="cancel" class="btn" hidden>إيقاف الانتظار</button>
@@ -29,6 +46,16 @@
 <div id="layer-choices" role="group" aria-labelledby="layer-title"></div>
 </div></section>
 <section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div>
+<section id="evidence" hidden>
+<h3>الدليل ونطاق التحقق</h3><p id="citation"></p>
+<p id="confidence"></p><ul id="checks"></ul>
+<figure id="drawing"><figcaption>حدود الرسم · اختر مضلعًا للانتقال إلى صفه</figcaption>
+<div id="plot"></div><p id="legend">أخضر مطابق للحد · أحمر أقل من الحد · برتقالي للمراجعة</p>
+<div class="cad-actions"><button type="button" id="zoom-in">تكبير</button><button type="button" id="zoom-out">تصغير</button><button type="button" id="zoom-reset">كامل الرسم</button></div></figure>
+<p id="advice"></p>
+<div class="cad-actions"><button type="button" id="pdf">طباعة أو حفظ PDF</button><button type="button" id="excel">تنزيل Excel</button></div>
+<p class="export-note">يشمل التصدير جميع الصفوف مهما كانت التصفية. احفظ التقرير في مكان آمن.</p>
+</section>
 <div class="review-tools">
 <label for="verdict">تصفية النتائج
 <select id="verdict">

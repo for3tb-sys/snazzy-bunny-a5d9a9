@@ -33,3 +33,36 @@
 #row-total,#layer-total{margin:.6rem 0;font-size:.92rem}
 .cad-table summary{cursor:pointer;color:#12645e;font-weight:700;padding:.5rem 0}
 .cad-table details div{max-height:12rem;overflow:auto;line-height:1.9}
+.policy{min-width:0;border:1px solid #b2c7ce;background:#f3f8f9;border-radius:12px;padding:1rem}
+.policy legend{padding-inline:.5rem;font-weight:700}
+.policy select{width:100%;font:inherit;padding:.65rem;margin-block:.5rem;border-radius:8px;color:#173c51;background:white;border:1px solid #9eb7c2}
+.cad-card input:read-only:not([type=checkbox]):not([type=file]){background:#e8f0f3}
+#checks{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:.5rem;margin:0 0 1.2rem;padding:0}
+#checks li{padding:.7rem;border-inline-start:4px solid #ce8620;background:#fff6e4}
+#checks li[data-ok=true]{background:#ebf7f4;border-color:#137661}
+#evidence{margin-block:1.5rem}
+#evidence button{border:1px solid #145364;border-radius:8px;padding:.6rem .9rem;background:white;color:#144354;font:inherit;cursor:pointer}
+#evidence #excel,#evidence #pdf{color:white;background:#103e52}
+#drawing{margin:1rem 0;border:1px solid #d8e2e8;border-radius:12px;padding:1rem}
+#plot svg{display:block;height:clamp(250px,46vh,530px);width:100%;margin-block:.7rem;background:#f3f7fa}
+#plot polygon{cursor:pointer;stroke:#173a46;stroke-width:1;vector-effect:non-scaling-stroke;fill-opacity:.78}
+#plot polygon:hover{stroke-width:3;fill-opacity:1}
+#legend,.export-note{font-size:.9rem}
+@media print{
+ @page{size:A4;margin:14mm}
+ .cad-shell>header,.cad-intro,.cad-shell>section:not(#results),.review-tools,.cad-actions,.export-note,#row-total{display:none!important}
+ .cad-shell,#results{width:100%;padding:0;margin:0;box-shadow:none;border:0}
+ .cad-table,.cad-table details div{overflow:visible;max-height:none}
+ .cad-table table{font-size:10pt}
+ #drawing,.cad-table tr,#checks li{break-inside:avoid}
+ #plot svg{height:85mm}
+ #checks{grid-template-columns:1fr 1fr}
+ #results{print-color-adjust:exact}
+}
+#catalog summary{cursor:pointer;font-weight:700;padding:.7rem 0}
+#catalog .cad-grid{margin:1rem 0}
+#catalog select,#catalog button{font:inherit;background:#f2f7fa;border:1px solid #9eb7c2;border-radius:8px;padding:.65rem}
+#catalog select{display:block;width:100%}
+#catalog-items details{border-block-start:1px solid #cfdee4;padding:.5rem 0}
+#catalog-items p{overflow-wrap:anywhere}
+@media print{#catalog{display:none!important}}

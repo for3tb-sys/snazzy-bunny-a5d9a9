@@ -37,6 +37,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (res.status===429) throw new Error('طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة يدويًا.');
   if (res.status===422) {
     const d=(await res.json().catch(()=>null))?.detail;
+    if(d?.code==='scope_or_rule_conflict') throw new Error('تعارضت الفئة أو المساحة أو نطاق التطبيق مع دليل الفحص.');
     if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
       throw new Error('تختلف الوحدة المدخلة عن وحدة الإدراج في الملف ('+d.meters_per_unit+' متر لكل وحدة). تحقّق من مقياس الرسم قبل إعادة الفحص.');
     if (d?.code==='hidden_layer') throw new Error('الطبقة مخفية أو مجمّدة. تحقّق من إعدادات ظهور الطبقة في ملف الرسم.');
@@ -95,12 +96,13 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (isSiteReview(result) && (counted.pass || counted.fail))
     throw new Error('قد تمثل الطبقة حدود الموقع. تعذّر عرض أحكام القطع. اختر طبقة حدود القطع وأعد الفحص.');
   validateSpatial(a,invalid);
+  if(body.has("review_v2")) validateReview(result,body,invalid);
   geometrySummary(result.geometry_review);
   return result;
 }
 function siteLayer(name) {
   const layer=name.toLowerCase().replace(/[\s_-]+/gu,'');
-  return /site(?:boundary|poundary|bndy)|حدودالموقع/u.test(layer);
+  return /site(?:boundary|poundary|bndy)|حدودالموقع|حدودالمخطط|planboundary/u.test(layer);
 }
 function isSiteReview(result) {
   return siteLayer(result.selected_layer) ||
@@ -117,6 +119,8 @@ export function formatArea(value, minimum) {
 
 export function reviewLabel(reason) {
   switch (reason) {
+    case 'Unknown drawing unit': return 'وحدة غير مؤكدة — راجع وحدة الإدراج في الرسم';
+    case 'Unconfirmed parcel layer': return 'تحقق من نوع الطبقة قبل حكم المساحة';
     case 'Site boundary only': return 'حدود الموقع المحتملة — قياس فقط، دون حكم على القطع';
     case 'Duplicate parcel boundary': return 'يحتاج مراجعة — حدود قطعة مكررة';
     case 'Repeated parcel vertex': return 'يحتاج مراجعة — رأس مكرر في حدود القطعة';
@@ -134,6 +138,7 @@ export function completionText(skipped, review) {
 
 export function bindReview(document,location,send=submitPlan) {
   const $=id=>document.getElementById(id), form=$('cad-form');
+  const report=$('profile') ? setupReport(document,$) : null;
   const labels={pass:'مطابق للحد المدخل',fail:'أقل من الحد المدخل',needs_review:'يحتاج مراجعة'};
   let active=null;
   function busy(on){
@@ -184,6 +189,7 @@ export function bindReview(document,location,send=submitPlan) {
       button.textContent=name+(siteLayer(name)?' — قياس الموقع فقط':'');
       button.addEventListener('click',()=>{
         $('layer').value=name;
+        if(report){$('parcels').checked=false;$('in-scope').checked=false;}
         $('confirmed').checked=false;
         cancel(siteLayer(name)?'حدود موقع محتملة. الفحص للقياس فقط. راجع الطبقة وأكّد المدخلات.'
           :'تم اختيار الطبقة. راجع الوحدة والمرجع وأكّد المدخلات قبل إعادة الرفع.');
@@ -196,6 +202,7 @@ export function bindReview(document,location,send=submitPlan) {
     $('status').textContent=error.summary;
   }
   function discard(){
+    report?.discard();
     resetFilters();
     $('layer-query').value='';
     $('layer-total').textContent='';
@@ -215,6 +222,10 @@ export function bindReview(document,location,send=submitPlan) {
   }
   form.addEventListener('input',event=>{
     if(event.target===$('access')) return;
+    if(report && [ $('file'),$('layer') ].includes(event.target)){
+      $('parcels').checked=false;
+      $('in-scope').checked=false;
+    }
     if(event.target!==$('confirmed')) $('confirmed').checked=false;
     if(active || !$('results').hidden || !$('layer-panel').hidden) cancel('تغيّرت بيانات الفحص. راجع المدخلات وأعد الفحص.');
   });
@@ -222,6 +233,7 @@ export function bindReview(document,location,send=submitPlan) {
   $('clear').addEventListener('click',()=>{
     cancel('مُسحت المدخلات والنتائج من هذه الصفحة.');
     form.reset();
+    report?.update();
     $('access').value='';
     $('file').value='';
     $('confirmed').checked=false;
@@ -237,6 +249,7 @@ export function bindReview(document,location,send=submitPlan) {
     $('status').textContent='جارٍ الرفع والفحص؛ قد يحتاج الخادم المجاني وقتًا للاستيقاظ.';
     try {
       const body=buildPayload($('file').files[0],$('layer').value,$('unit').value,$('min').value,$('reference').value);
+      report?.prepare(body);
       const token=$('access').value;
       $('access').value='';
       const result=await send(apiOrigin(location),token,body,fetch,controller.signal);
@@ -265,6 +278,7 @@ export function bindReview(document,location,send=submitPlan) {
           }
           tr.append(td);}
         $('rows').append(tr);}
+      report?.render(result,body);
       filterRows();
       $('results').hidden=false;$('status').textContent=isSiteReview(result)
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
@@ -279,7 +293,7 @@ export function bindReview(document,location,send=submitPlan) {
 }
 
 
-if(typeof document!=='undefined') bindReview(document,window.location);
+
 
 function validateSpatial(a,invalid) {
   const r=a.relationships;
@@ -389,4 +403,417 @@ export function geometrySummary(review) {
     }
   }
   return text.join(' | ');
+}
+
+export const profiles={
+  "RYD-0975": {
+    "label": "T3.1 سكني (فيلا كبيرة)",
+    "minimum": 1000,
+    "maximum": null,
+    "page": 92,
+    "source": "S092-07",
+    "review": false
+  },
+  "RYD-0980": {
+    "label": "T3.2 سكني (فيلا صغيرة)",
+    "minimum": 300,
+    "maximum": 999,
+    "page": 92,
+    "source": "S092-11",
+    "review": true
+  },
+  "RYD-0985": {
+    "label": "T3.2 الفلل المتلاصقة (دوبلكس)",
+    "minimum": 400,
+    "maximum": 999,
+    "page": 92,
+    "source": "S092-14",
+    "review": true
+  },
+  "RYD-0990": {
+    "label": "T3.3 نموذج A سكني (فيلا)",
+    "minimum": 300,
+    "maximum": null,
+    "page": 92,
+    "source": "S092-17",
+    "review": false
+  },
+  "RYD-0995": {
+    "label": "T3.3 نموذج B سكني (فيلا)",
+    "minimum": 300,
+    "maximum": null,
+    "page": 92,
+    "source": "S092-20",
+    "review": false
+  },
+  "RYD-1000": {
+    "label": "T3.3 نموذج C سكني (فيلا)",
+    "minimum": 300,
+    "maximum": null,
+    "page": 92,
+    "source": "S092-23",
+    "review": false
+  },
+  "RYD-1005": {
+    "label": "T3.3 نموذج D سكني (فيلا)",
+    "minimum": 300,
+    "maximum": null,
+    "page": 92,
+    "source": "S092-26",
+    "review": false
+  },
+  "RYD-1010": {
+    "label": "T4 العمائر (سكني ومختلط)",
+    "minimum": 400,
+    "maximum": null,
+    "page": 93,
+    "source": "S093-02",
+    "review": false
+  },
+  "RYD-1028": {
+    "label": "T4 الفلل المنفصلة",
+    "minimum": 400,
+    "maximum": null,
+    "page": 93,
+    "source": "S093-15",
+    "review": false
+  },
+  "RYD-1034": {
+    "label": "T5.1 سكني / تجاري / ترفيهي / مكتبي",
+    "minimum": 400,
+    "maximum": null,
+    "page": 93,
+    "source": "S093-19",
+    "review": false
+  },
+  "RYD-1037": {
+    "label": "T5.2 سكني / مكتبي / تجاري",
+    "minimum": 600,
+    "maximum": null,
+    "page": 93,
+    "source": "S093-22",
+    "review": false
+  },
+  "RYD-1040": {
+    "label": "T6.1 سكني / تجاري / ترفيهي / مكتبي",
+    "minimum": 1600,
+    "maximum": null,
+    "page": 93,
+    "source": "S093-25",
+    "review": false
+  }
+};
+
+const kindLabel={site:'حدود موقع',road:'طرق',park:'مساحات خضراء',block:'بلوكات',building:'مبانٍ',parcel:'قطع',unknown:'غير محدد'};
+export function validateReview(result,body,invalid){
+  const v=result.review,a=result.analysis,code=body.get('profile'),rule=profiles[code];
+  if(v?.version!==2 || !Object.hasOwn(kindLabel,v.kind) || !a.relationships ||
+     !result.geometry_review || !Array.isArray(v.rings) || v.rings.length!==a.results.length ||
+     v.parcel_confirmed!==(body.get('parcel_confirmed')==='true')) invalid();
+  if(code){
+    if(!rule||rule.review||body.get('scope_confirmed')!=='true'||v.rule?.id!==code||
+      v.rule.section!=='3.2.8'||v.rule.route!=='MP'||v.rule.year!==2026||v.rule.edition!=='1.0'||
+      Object.entries(rule).some(([k,value])=>v.rule[k]!==value)||a.rule_reference!==code||
+      a.min_area_m2!==rule.minimum) invalid();
+  }else if(v.rule!==null) invalid();
+  const scale=Number(body.get('meters_per_unit'));
+  if(v.unit_hint!==null && (!Number.isFinite(v.unit_hint)||v.unit_hint<=0||Math.abs(v.unit_hint-scale)>scale*1e-9)) invalid();
+  if((!v.unit_hint||!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind))&&
+      (a.counts.pass||a.counts.fail)) invalid();
+  if(v.gaps!==null && (!Number.isSafeInteger(v.gaps?.count)||v.gaps.count<0||
+      !Number.isFinite(v.gaps.area_m2)||v.gaps.area_m2<0)) invalid();
+  let budget=60000;
+  for(const [index,ring] of v.rings.entries()){
+    if(ring===null) continue;
+    if(!Array.isArray(ring)||ring.length<4||ring.length>500||(budget-=ring.length)<0||
+      !ring.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e8))||
+      ring[0].some((n,i)=>n!==ring.at(-1)[i])) invalid();
+    const row=a.results[index],area=row.area_m2??row.measured_area_m2;
+    if(area!=null && Math.abs(checkArea(ring)-area)>Math.max(1e-7,area*1e-8)) invalid();
+  }
+}
+function checkArea(ring){
+  const [x,y]=ring[0];
+  let twice=0;
+  for(let i=1;i<ring.length;i++){
+    const [a,b]=ring[i-1],[c,d]=ring[i];
+    twice+=(a-x)*(d-y)-(c-x)*(b-y);
+  }
+  return Math.abs(twice)/2;
+}
+function referenceText(rule){
+  if(!rule) return 'مقارنة بحد يدوي غير موثق من الدليل.';
+  return 'دليل ضوابط وموجهات إعداد مخططات تقسيمات الأراضي بمدينة الرياض · نسخة 1.0 لسنة 2026 · المخطط العام · 3.2.8 · ص '+rule.page+
+    ' · '+rule.source+' · '+rule.id+' · '+rule.label+' · الحد الأدنى '+rule.minimum+
+    ' م². يخص الفحص مساحة الأرض فقط. لم يُتحقق من سريان النسخة أو شروط العرض والفرز.';
+}
+
+// Independent deterministic reviewers; no external model access or CAD transmission.
+export function audit(result){
+  const {analysis:a,review:v,geometry_review:g}=result;
+  const pairs=a.results.reduce((n,r)=>n+(r.conflicts?.length||0),0)/2;
+  const omitted=Object.values(g.excluded).reduce((n,x)=>n+x,0);
+  const reviewers=[
+    ['مرجع المساحة',()=>v.rule?null:'حد يدوي يتطلب توثيقًا'],
+    ['نوع الطبقة',()=>v.parcel_confirmed&&v.kind==='parcel'?null:'راجع التصنيف المستنتج من الاسم · '+kindLabel[v.kind]],
+    ['وحدة الإدراج',()=>v.unit_hint?null:'الوحدة غير مثبتة في الرسم'],
+    ['تغطية العناصر',()=>omitted||g.line_count||result.skipped_polylines?'فحص جزئي، راجع المستبعدات والخطوط':null],
+    ['سلامة المضلعات',()=>a.relationships.evaluated_features.length===a.results.length?null:'توجد أشكال لم تدخل الفحص المكاني'],
+    ['العلاقات المكانية',()=>!a.relationships.complete?'لم يكتمل الفحص':pairs?'أزواج متعارضة '+pairs:null],
+    ['الفراغات المغلقة',()=>!v.gaps?'تعذر التقييم':v.gaps.count?'فراغات محتملة '+v.gaps.count+' بمساحة '+formatArea(v.gaps.area_m2)+' م². قد تكون مقصودة':null],
+    ['إعادة حساب المساحة',()=>v.rings.every((ring,i)=>ring&&a.results[i].area_m2!=null&&
+      Math.abs(checkArea(ring)-a.results[i].area_m2)<=Math.max(1e-7,a.results[i].area_m2*1e-8))?null:'تعذر التحقق المستقل من كل المساحات'],
+    ['مراجعة الحد',()=>a.counts.fail?'قطع أقل من الحد '+a.counts.fail:a.counts.needs_review?'بعض النتائج معلقة':null],
+    ['تغطية الرسم',()=>v.rings.every(Boolean)?null:'بعض الأشكال غير صالحة أو تجاوزت حد العرض']
+  ];
+  return reviewers.map(([name,run])=>{
+    try {const note=run();return {name,note:note||'اجتاز الفحص',ok:!note};}
+    catch{return {name,note:'تعذر إكمال التدقيق',ok:false};}
+  });
+}
+
+function drawPlan(doc,$,result){
+  const container=$('plot'),rings=result.review.rings;
+  container.replaceChildren();
+  $('drawing').hidden=!rings.some(Boolean);
+  if($('drawing').hidden) return;
+  const ns='http://www.w3.org/2000/svg',make=tag=>doc.createElementNS(ns,tag);
+  let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+  for(const ring of rings) for(const [x,y] of ring||[]){
+    left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
+  }
+  const svg=make('svg'),width=right-left,height=top-bottom;
+  const pad=Math.max(width,height)*.04||1;
+  let zoom=1,center=[width/2,height/2];
+  function view(){
+    const w=(width+2*pad)/zoom,h=(height+2*pad)/zoom;
+    svg.setAttribute('viewBox',[center[0]-w/2,center[1]-h/2,w,h].join(' '));
+  }
+  function reset(){zoom=1;center=[width/2,height/2];view();}
+  $('zoom-in').onclick=()=>{zoom=Math.min(64,zoom*2);view();};
+  $('zoom-out').onclick=()=>{zoom=Math.max(1,zoom/2);if(zoom===1)reset();else view();};
+  $('zoom-reset').onclick=reset;
+  const names={pass:'مطابق للحد',fail:'أقل من الحد',needs_review:'يحتاج مراجعة'};
+  for(const [i,ring] of rings.entries()){
+    if(!ring) continue;
+    const row=result.analysis.results[i],shape=make('polygon'),title=make('title');
+    shape.setAttribute('points',ring.map(([x,y])=>(x-left)+','+(top-y)).join(' '));
+    shape.setAttribute('fill',({pass:'#167865',fail:'#b03242',needs_review:'#dc8d21'})[row.status]);
+    title.textContent='صف '+(i+1)+' · '+names[row.status];
+    shape.append(title);
+    shape.onclick=()=>{
+      const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
+      center=[(Math.min(...xs)+Math.max(...xs))/2-left,top-(Math.min(...ys)+Math.max(...ys))/2];
+      zoom=Math.max(2,zoom);view();
+      $('verdict').value='';$('row-number').value=String(i+1);
+      $('row-number').dispatchEvent(new Event('input'));
+      $('row-total').scrollIntoView({block:'center'});
+    };
+    svg.append(shape);
+  }
+  reset();container.append(svg);
+}
+
+// Minimal uncompressed OOXML package. Text cells never become spreadsheet formulas.
+function zipParts(parts){
+  const encoder=new TextEncoder(),blocks=[],directory=[];
+  const pack=(...fields)=>new Uint8Array(fields.flatMap(([n,k])=>Array.from({length:k},(_,i)=>(n>>>(8*i))&255)));
+  let offset=0;
+  for(const [name,text] of Object.entries(parts)){
+    const data=encoder.encode(text),key=encoder.encode(name);
+    let crc=0xffffffff;
+    for(const b of data){
+      crc^=b;
+      for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    const header=pack([20,2],[0,2],[0,2],[0,2],[33,2],[~crc,4],[data.length,4],[data.length,4],[key.length,2],[0,2]);
+    blocks.push(pack([0x04034b50,4]),header,key,data);
+    directory.push(pack([0x02014b50,4],[20,2]),header,pack([0,2],[0,2],[0,2],[0,4],[offset,4]),key);
+    offset+=30+key.length+data.length;
+  }
+  const count=Object.keys(parts).length;
+  return new Blob([...blocks,...directory,pack([0x06054b50,4],[0,4],[count,2],[count,2],
+    [directory.reduce((n,d)=>n+d.length,0),4],[offset,4],[0,2])],
+    {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+
+export function workbook(result,metadata,checks){
+  const esc=x=>String(x??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu,'')
+    .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const a=result.analysis;
+  const labels={fail:'أقل من الحد',pass:'مطابق للحد',needs_review:'للمراجعة'};
+  const tables=[
+    ['المراجعة',[['البند','القيمة'],...metadata,...checks.map(c=>[c.name,c.note])]],
+    ['القطع',[['صف الفحص','المساحة م²','الحد م²','النقص م²','النتيجة','التفصيل','المرجع'],
+      ...a.results.map(r=>[r.feature_index+1,r.area_m2??r.measured_area_m2,a.min_area_m2,r.deficit_m2,
+        labels[r.status],r.status==='needs_review'?describeReview(r):'',a.rule_reference])]],
+    ['التعارضات',[['الصف','الصف الآخر','العلاقة'],
+      ...a.results.flatMap(r=>(r.conflicts||[]).filter(c=>r.feature_index<c.feature_index)
+        .map(c=>[r.feature_index+1,c.feature_index+1,conflictText(c)]))]]
+  ];
+  const base='http://schemas.openxmlformats.org/',ns=base+'spreadsheetml/2006/main',
+        rel=base+'officeDocument/2006/relationships',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  const relations=links=>'<Relationships xmlns="'+base+'package/2006/relationships">'+links.map(([type,target],i)=>
+    '<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/'+type+'" Target="'+target+'"/>').join('')+'</Relationships>';
+  const files={
+    '[Content_Types].xml':'<Types xmlns="'+base+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="'+mime+'sheet.main+xml"/>'+
+      tables.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+mime+'worksheet+xml"/>').join('')+'</Types>',
+    '_rels/.rels':relations([['officeDocument','xl/workbook.xml']]),
+    'xl/workbook.xml':'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+tables.map(([name],i)=>
+      '<sheet name="'+name+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':relations(tables.map((_,i)=>['worksheet','worksheets/sheet'+(i+1)+'.xml']))
+  };
+  tables.forEach(([,rows],i)=>{
+    files['xl/worksheets/sheet'+(i+1)+'.xml']='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>'+
+      rows[0].map((_,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+(i===0&&j===1?95:j===5?60:24)+'" customWidth="1"/>').join('')+'</cols><sheetData>'+
+      rows.map((row,n)=>'<row r="'+(n+1)+'">'+row.map(x=>Number.isFinite(x)?'<c><v>'+x+'</v></c>':'<c t="inlineStr"><is><t>'+esc(x)+'</t></is></c>').join('')+'</row>').join('')+
+      '</sheetData><autoFilter ref="A1:'+String.fromCharCode(64+rows[0].length)+rows.length+'"/></worksheet>';
+  });
+  return zipParts(files);
+}
+
+function setupReport(doc,$){
+  const selector=$('profile');
+  for(const [id,p] of Object.entries(profiles)){
+    const option=doc.createElement('option');
+    option.value=id;option.disabled=p.review;
+    option.textContent=p.label+(p.review?' · معلّق للتحقق':' · '+p.minimum+' م²');
+    selector.append(option);
+  }
+  function update(){
+    const rule=profiles[selector.value];
+    $('scope-label').hidden=!rule;
+    $('in-scope').required=!!rule;
+    $('in-scope').checked=false;
+    $('confirmed').checked=false;
+    for(const id of ['min','reference']) $(id).readOnly=!!rule;
+    $('min').value=rule?String(rule.minimum):'';
+    $('reference').value=rule?selector.value:'';
+    $('basis').textContent=referenceText(rule?{...rule,id:selector.value}:null);
+  }
+  selector.addEventListener('change',update);
+  function prepare(body){
+    const code=selector.value;
+    if(code&&(!profiles[code]||profiles[code].review||!$('in-scope').checked||!$('parcels').checked))
+      throw new Error('أكّد نطاق الدليل ونوع الطبقة لتطبيق فئة القطع.');
+    body.set('review_v2','true');body.set('profile',code);
+    body.set('scope_confirmed',String($('in-scope').checked));
+    body.set('parcel_confirmed',String($('parcels').checked));
+  }
+  function discard(){
+    $('evidence').hidden=true;
+    for(const id of ['checks','plot','confidence','citation','advice'])$(id).replaceChildren();
+    for(const id of ['zoom-in','zoom-out','zoom-reset','excel','pdf']) $(id).onclick=null;
+  }
+  function render(result,body){
+    const v=result.review,a=result.analysis,checks=audit(result);
+    const when=new Date().toISOString();
+    const citation=referenceText(v.rule);
+    const source=body.get('file').name;
+    $('citation').textContent=citation;
+    const warnings=checks.filter(c=>!c.ok).length;
+    $('confidence').textContent='فحص أولي للمساحة فقط · '+kindLabel[v.kind]+' بحسب اسم الطبقة · '+result.reader+
+      ' · '+when+' · '+(warnings?warnings+' من 10 فحوص آلية تتطلب الانتباه':'اجتازت البيانات الفحوص العشرة ضمن النطاق المحدد');
+    for(const c of checks){
+      const item=doc.createElement('li');
+      item.textContent=c.name+' — '+c.note;item.dataset.ok=String(c.ok);$('checks').append(item);
+    }
+    const advice=[];
+    if(!v.unit_hint) advice.push('اضبط وحدة الإدراج في الملف قبل إعادة الفحص.');
+    if(!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)) advice.push('تحقق من طبقة حدود القطع.');
+    if(a.counts.fail) advice.push('راجع أبعاد القطع الأقل من الحد ومقدار النقص قبل إعادة توزيع المساحات.');
+    if(a.counts.needs_review) advice.push('راجع صفوف التعارض أو النقص على الرسم الأصلي.');
+    if(v.gaps?.count) advice.push('طابق الفراغات مع حدود الطرق والخدمات قبل اعتبارها أخطاء.');
+    $('advice').textContent=advice.join(' ')||'استكمل تدقيق بقية الاشتراطات قبل أي اعتماد.';
+    drawPlan(doc,$,result);
+    $('pdf').onclick=()=>{
+      $('all-rows').click();$('zoom-reset').click();
+      const folded=[...$('rows').querySelectorAll('details:not([open])')];
+      folded.forEach(d=>d.open=true);
+      window.print();
+      folded.forEach(d=>d.open=false);
+    };
+    $('excel').onclick=()=>{
+      const meta=[['النطاق','فحص مساحة أولي فقط'],['الملف',source],['الطبقة',result.selected_layer],
+        ['وحدة بالمتر',Number(body.get('meters_per_unit'))],['الوقت UTC',when],['القارئ',result.reader],
+        ['الدليل',citation],['مرجع الفحص',a.rule_reference],['إجمالي الفحص',$('summary').textContent],
+        ['تفاصيل الفحص',$('scope').textContent],['التوصيات',$('advice').textContent]];
+      const link=doc.createElement('a'),url=URL.createObjectURL(workbook(result,meta,checks));
+      link.href=url;link.download='Masar-review.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    };
+    $('evidence').hidden=false;
+  }
+  return {update,prepare,discard,render};
+}
+
+
+export async function readCatalog(file){
+  if(!file||file.size>6000000)throw new Error('اختر ملف الفهرس المعتمد لهذه النسخة.');
+  const data=await file.arrayBuffer();
+  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
+  const hex=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+  if(hex!=='dbabea9aa24b9572a3be54a85023ba24c92c9afa02c24e21d13211fe7dcfba1b')
+    throw new Error('الملف لا يطابق نسخة الفهرس المرتبطة بهذه القواعد. لم يتم استيراده.');
+  const catalog=JSON.parse(new TextDecoder().decode(data));
+  const cases=new Map(catalog.tables.conditions.map(c=>[c.case_id,c.condition]));
+  return catalog.tables.rules.map(r=>({...r,guards:r.case_ids.map(id=>cases.get(id)).filter(Boolean)}));
+}
+export function searchRules(rows,query,route,binding){
+  const clean=s=>s.toLowerCase().replace(/[أإآ]/gu,'ا').replace(/[ً-ْـ]/gu,'').replace(/[٠-٩]/gu,n=>String(n.charCodeAt(0)-1632));
+  const words=clean(query.trim()).split(/\s+/);
+  return rows.filter(r=>{
+    if(binding&&!r.binding||route&&r.route!==route&&r.route!=='ALL')return false;
+    const key=clean([r.rule_id,r.description,r.category,r.subcategory,r.source_text,r.section].join(' '));
+    return words.every(w=>key.includes(w));
+  });
+}
+function bindCatalog(doc){
+  const $=id=>doc.getElementById(id),list=$('catalog-items');
+  let rows=[],page=0,version=0;
+  function show(){
+    const filtered=searchRules(rows,$('catalog-query').value,$('catalog-route').value,$('binding-only').checked);
+    const start=page*10;
+    list.replaceChildren();
+    $('catalog-total').textContent=rows.length?(filtered.length?'البنود '+(start+1)+' إلى '+Math.min(start+10,filtered.length)+' من '+filtered.length:'لا توجد نتائج'):'';
+    $('previous').disabled=!page;$('next').disabled=start+10>=filtered.length;
+    for(const r of filtered.slice(start,start+10)){
+      const card=doc.createElement('details'),title=doc.createElement('summary');
+      title.textContent=[r.rule_id,r.subcategory,r.description,r.force,'ص '+r.page_pdf].join(' · ');
+      card.append(title);
+      for(const line of [r.source_text,r.applies_when,r.exceptions,...r.guards,r.required_data,r.source_id]){
+        if(!line)continue;
+        const p=doc.createElement('p');p.textContent=line;card.append(p);
+      }
+      if(profiles[r.rule_id]&&!profiles[r.rule_id].review){
+        const use=doc.createElement('button');use.type='button';use.textContent='استخدام فئة المساحة للفحص';
+        use.onclick=()=>{
+          const select=$('profile');select.value=r.rule_id;
+          select.dispatchEvent(new Event('input',{bubbles:true}));
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+          select.focus();
+        };
+        card.append(use);
+      }
+      list.append(card);
+    }
+  }
+  function clear(){
+    version++;rows=[];page=0;$('catalog-file').value='';$('catalog-query').value='';
+    $('catalog-route').value='';$('binding-only').checked=false;show();
+  }
+  $('catalog-file').onchange=async()=>{
+    const file=$('catalog-file').files[0];clear();const id=version;
+    if(!file)return;
+    try{const loaded=await readCatalog(file);if(id===version){rows=loaded;show();}}
+    catch(e){if(id===version)$('catalog-total').textContent=e.message;}
+  };
+  $('remove-catalog').onclick=clear;
+  $('clear').addEventListener('click',clear);
+  $('previous').onclick=()=>{if(page>0){page--;show();}};
+  $('next').onclick=()=>{page++;show();};
+  for(const key of ['catalog-query','catalog-route','binding-only'])$(key).oninput=()=>{page=0;show();};
+}
+if(typeof document!=='undefined'){
+  bindReview(document,window.location);
+  bindCatalog(document);
 }

@@ -358,3 +358,77 @@ test('changing file clears prior filter and counts',async()=>{
   assert.equal(n['row-total'].textContent,'');
   assert.equal(n.rows.children.length,0);
 });
+
+import {audit,profiles,validateReview,workbook} from '../smart-plan.mjs';
+function reportCase(){
+  const code='RYD-1010',data=buildPayload(sample,'PARCEL',1,400,code);
+  for(const [key,value] of Object.entries({review_v2:'true',scope_confirmed:'true',parcel_confirmed:'true',profile:code}))data.set(key,value);
+  const result={selected_layer:'PARCEL',skipped_polylines:0,reader:'dxf',geometry_review:{excluded:{},line_count:0},
+    review:{version:2,rule:{...profiles[code],id:code,section:'3.2.8',route:'MP',year:2026,edition:'1.0'},kind:'parcel',
+      parcel_confirmed:true,unit_hint:1,gaps:{count:0,area_m2:0},rings:[[[0,0],[20,0],[20,20],[0,20],[0,0]]]},
+    analysis:{min_area_m2:400,rule_reference:code,counts:{pass:1,fail:0,needs_review:0},
+      relationships:{complete:true,evaluated_features:[0],shared_edges:[],point_contacts:[]},
+      results:[{feature_index:0,status:'pass',area_m2:400,deficit_m2:0}]}};
+  return {result,data};
+}
+test('scoped rules exclude per-unit and unresolved profiles',()=>{
+  assert.equal(Object.values(profiles).filter(p=>!p.review).length,10);
+  assert.ok(profiles['RYD-0980'].review&&profiles['RYD-0985'].review);
+  assert.equal(profiles['RYD-1016'],undefined);
+});
+test('strict review validates returned source, scale, unit evidence and independent geometry',async()=>{
+  const {result,data}=reportCase();
+  const send=r=>submitPlan('http://127.0.0.1:8000','test',data,async()=>Response.json(r));
+  assert.deepEqual(await send(result),result);
+  for(const mutate of [r=>delete r.analysis.relationships,r=>delete r.review,
+    r=>r.review.rule.page++,r=>r.review.rule.source='fake',r=>r.review.rule.minimum++,
+    r=>r.review.unit_hint=0.001,r=>r.review.unit_hint=null,r=>r.review.kind='road',
+    r=>r.review.rings[0][2][1]=25,r=>r.review.rings[0].pop(),r=>r.review.gaps.count=-1]){
+    const r=structuredClone(result);mutate(r);await assert.rejects(send(r));
+  }
+});
+test('ten audit checks flag voids, omissions and conflicts separately',()=>{
+  const {result}=reportCase();
+  assert.equal(audit(result).length,10);
+  assert.ok(audit(result).every(c=>c.ok));
+  result.review.gaps={count:1,area_m2:5};result.geometry_review.excluded.open=1;
+  result.analysis.relationships.complete=false;
+  assert.equal(audit(result).filter(c=>!c.ok).length,3);
+});
+test('workbook stores untrusted text as strings and includes all report sheets',async()=>{
+  const {result}=reportCase();
+  const blob=workbook(result,[['file','=A1&<text>']],audit(result));
+  const xml=await blob.text();
+  assert.match(xml,/=A1&amp;&lt;text&gt;/);assert.doesNotMatch(xml,/<f>/);
+  assert.match(xml,/sheet3.xml/);
+});
+
+import {readCatalog,searchRules,bindReview} from '../smart-plan.mjs';
+test('unknown catalogs do not provide evidence or thresholds',async()=>{
+  await assert.rejects(readCatalog(new File(['{}'],'Riyadh_Rules.json')));
+  const rows=[{rule_id:'RYD-1010',route:'MP',binding:true,description:'مساحة الأرض'},
+    {rule_id:'RYD-0001',route:'ALL',binding:false,description:'نطاق المشروع'}];
+  assert.equal(searchRules(rows,'مساحة الارض','MP',true).length,1);
+  assert.equal(searchRules(rows,'١٠١٠','FP',true).length,0);
+  assert.equal(searchRules(rows,'','FP',false).length,1);
+});
+test('profile selection requires scope and parcel confirmation then renders and clears report',async()=>{
+  const {result}=reportCase(),f=fixture(),n=f.nodes;
+  for(const id of 'profile scope-label in-scope parcels basis plot evidence citation confidence checks drawing advice zoom-in zoom-out zoom-reset pdf excel'.split(' ')) n[id]=f.doc.createElement();
+  f.doc.createElementNS=f.doc.createElement;
+  let calls=0;
+  bindReview(f.doc,{hostname:'localhost'},async(_,token,data)=>{
+    calls++;assert.equal(data.get('profile'),'RYD-1010');assert.equal(data.get('review_v2'),'true');
+    return result;
+  });
+  n.profile.value='RYD-1010';n.profile.listeners.change();
+  assert.equal(n.min.value,'400');assert.equal(n.reference.readOnly,true);
+  n.confirmed.checked=true;
+  await f.submit();assert.equal(calls,0);
+  n['in-scope'].checked=true;n.parcels.checked=true;
+  await f.submit();assert.equal(calls,1);
+  assert.equal(n.evidence.hidden,false);assert.equal(n.checks.children.length,10);
+  assert.equal(n.plot.children.length,1);assert.match(n.citation.textContent,/S093-02/);
+  f.edit('file');assert.equal(n.plot.children.length,0);assert.equal(n.excel.onclick,null);
+  assert.equal(n.parcels.checked,false);
+});

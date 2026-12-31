@@ -32,12 +32,27 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
       !a.counts || !validCount(result.skipped_polylines) ||
       typeof result.selected_layer!=='string' || !result.selected_layer.trim() ||
       !states.every(state=>validCount(a.counts[state]))) invalid();
+  const minimum=Number(body.get('min_area_m2'));
+  if (result.selected_layer!==body.get('parcel_layer') ||
+      a.rule_reference!==body.get('rule_reference') ||
+      !Number.isFinite(minimum) || minimum<=0 || a.min_area_m2!==minimum) invalid();
   const counted={pass:0,fail:0,needs_review:0};
   for (const [index,row] of a.results.entries()) {
     if (!row || row.feature_index!==index || !states.includes(row.status)) invalid();
     if (row.status==='needs_review') {
-      if (row.area_m2!==null || (row.deficit_m2!=null && !validNumber(row.deficit_m2))) invalid();
-    } else if (!validNumber(row.area_m2) || row.area_m2===0 || !validNumber(row.deficit_m2)) invalid();
+      if (row.area_m2!==null || row.deficit_m2!=null) invalid();
+    } else {
+      if (!validNumber(row.area_m2) || row.area_m2===0 || !validNumber(row.deficit_m2)) invalid();
+      const deficit=Math.max(0,minimum-row.area_m2);
+      if (deficit===0) {
+        if (row.status!=='pass' || row.deficit_m2!==0) invalid();
+      } else {
+        // Allow floating point noise without rounding the compliance decision.
+        const tolerance=Number.EPSILON*minimum*4;
+        if (row.status!=='fail' || row.deficit_m2===0 ||
+            Math.abs(row.deficit_m2-deficit)>tolerance) invalid();
+      }
+    }
     counted[row.status]++;
   }
   if (!states.every(state=>counted[state]===a.counts[state])) invalid();

@@ -9,12 +9,12 @@ assert.throws(()=>buildPayload(sample,'PARCEL',0,400,'test'));assert.throws(()=>
 test('private upload with no credentials embedded',async()=>{const data=buildPayload(sample,'PARCEL',1,400,'test');
 const response=await submitPlan('http://127.0.0.1:8000','test-only',data,async(url,opts)=>{
 assert.equal(url,'http://127.0.0.1:8000/smart-plan/import-cad');assert.equal(opts.headers.Authorization,'Bearer test-only');
-assert.equal(opts.redirect,'error');assert.equal(opts.body,data);return new Response(JSON.stringify({selected_layer:'PARCEL',skipped_polylines:0,analysis:{results:[{feature_index:0,status:'needs_review',area_m2:null}],counts:{pass:0,fail:0,needs_review:1}}}),{status:200});});
+assert.equal(opts.redirect,'error');assert.equal(opts.body,data);return new Response(JSON.stringify({selected_layer:'PARCEL',skipped_polylines:0,analysis:{min_area_m2:400,rule_reference:'test',results:[{feature_index:0,status:'needs_review',area_m2:null}],counts:{pass:0,fail:0,needs_review:1}}}),{status:200});});
 assert.ok(response.analysis);await assert.rejects(()=>submitPlan('https://example.com','secret',data));});
 
 test('rejects malformed analysis rather than displaying misleading counts',async()=>{
   const body=buildPayload(sample,'PARCEL',1,400,'test');
-  const good={selected_layer:'PARCEL',skipped_polylines:0,analysis:{counts:{pass:1,fail:0,needs_review:0},results:[{feature_index:0,status:'pass',area_m2:400,deficit_m2:0}]}};
+  const good={selected_layer:'PARCEL',skipped_polylines:0,analysis:{min_area_m2:400,rule_reference:'test',counts:{pass:1,fail:0,needs_review:0},results:[{feature_index:0,status:'pass',area_m2:400,deficit_m2:0}]}};
   const send=payload=>submitPlan('http://127.0.0.1:8000','test-only',body,async()=>new Response(JSON.stringify(payload),{status:200}));
   assert.deepEqual(await send(good),good);
   const malformed=[
@@ -25,4 +25,29 @@ test('rejects malformed analysis rather than displaying misleading counts',async
     {...good,analysis:{...good.analysis,results:[{feature_index:1,status:'pass',area_m2:400,deficit_m2:0}]}}
   ];
   for(const payload of malformed) await assert.rejects(()=>send(payload),/استجابة غير متوقعة/);
+});
+
+function screen(overrides={}, analysis={}, layer='PARCEL') {
+  const body=buildPayload(sample,'PARCEL',1,400,'test');
+  const row={feature_index:0,status:'pass',area_m2:400,deficit_m2:0,...overrides};
+  const counts={pass:0,fail:0,needs_review:0,[row.status]:1};
+  const payload={selected_layer:layer,skipped_polylines:0,
+    analysis:{min_area_m2:400,rule_reference:'test',counts,results:[row],...analysis}};
+  return submitPlan('http://127.0.0.1:8000','test-only',body,async()=>Response.json(payload));
+}
+test('rejects unrelated layer, reference or threshold',async()=>{
+  await assert.rejects(screen({}, {}, 'ROAD'),/استجابة غير متوقعة/);
+  await assert.rejects(screen({}, {rule_reference:'other'}),/استجابة غير متوقعة/);
+  await assert.rejects(screen({}, {min_area_m2:350}),/استجابة غير متوقعة/);
+});
+test('checks area status before rounding for display',async()=>{
+  await screen();
+  await screen({status:'fail',area_m2:399.999,deficit_m2:0.001});
+  await assert.rejects(screen({area_m2:399.999}),/استجابة غير متوقعة/);
+  await assert.rejects(screen({status:'fail'}),/استجابة غير متوقعة/);
+});
+test('rejects inconsistent deficits including review-only rows',async()=>{
+  await assert.rejects(screen({status:'fail',area_m2:360,deficit_m2:39}),/استجابة غير متوقعة/);
+  await assert.rejects(screen({deficit_m2:1}),/استجابة غير متوقعة/);
+  await assert.rejects(screen({area_m2:null,status:'needs_review',deficit_m2:0}),/استجابة غير متوقعة/);
 });

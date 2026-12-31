@@ -1,0 +1,26 @@
+name: Masar frontend verification
+on:
+  push:
+    branches: [feature/smart-plan-mvp]
+  pull_request:
+    branches: [feature/smart-plan-mvp, main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/smart-plan.test.mjs
+      - name: Verify deployment inputs
+        run: |
+          for file in styles.css smart-plan.html smart-plan.mjs smart-plan.css; do
+            test -s "$file"
+          done
+          node --check smart-plan.mjs

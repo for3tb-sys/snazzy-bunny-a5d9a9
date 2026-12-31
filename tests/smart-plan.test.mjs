@@ -102,3 +102,43 @@ test('rejects misleading measurement fields',async()=>{
   await assert.rejects(screen({measured_area_m2:1200}),/استجابة غير متوقعة/);
   await assert.rejects(screen({status:'needs_review',area_m2:null,deficit_m2:null,reason:'Site boundary only',measured_area_m2:-1}),/استجابة غير متوقعة/);
 });
+
+function spatial() {
+  const rows=['contains','inside'].map((kind,i)=>({feature_index:i,status:'needs_review',reason:'Parcel boundary conflict',area_m2:null,issues:[kind],conflicts:[{kind,feature_index:1-i}]}));
+  return {results:rows,counts:{pass:0,fail:0,needs_review:2},relationships:{complete:true,evaluated_features:[0,1],shared_edges:[],point_contacts:[]}};
+}
+test('validates reciprocal relationships',async()=>{
+  const a=spatial();
+  await screen({},a);
+  a.results[0].conflicts[0].kind='inside';
+  a.results[0].issues=['inside'];
+  await assert.rejects(screen({},a),/استجابة غير متوقعة/);
+});
+test('blocks decisions after incomplete screening',async()=>{
+  const relationships={complete:false,evaluated_features:[0],shared_edges:[],point_contacts:[]};
+  await assert.rejects(screen({},{relationships}),/استجابة غير متوقعة/);
+});
+test('requires evaluated indexes for classified rows',async()=>{
+  const relationships={complete:true,evaluated_features:[],shared_edges:[],point_contacts:[]};
+  await assert.rejects(screen({},{relationships}),/استجابة غير متوقعة/);
+});
+test('rejects invalid edge lengths and duplicate contacts',async()=>{
+  const a=spatial();
+  a.relationships.shared_edges=[[0,1,-5]];
+  await assert.rejects(screen({},a),/استجابة غير متوقعة/);
+  a.relationships.shared_edges=[];
+  a.relationships.point_contacts=[[0,1],[1,0]];
+  await assert.rejects(screen({},a),/استجابة غير متوقعة/);
+});
+test('explains conflict direction with one-based peer numbers',async()=>{
+  const {describeReview}=await import('../smart-plan.mjs');
+  const a=spatial();
+  assert.match(describeReview(a.results[0]),/تحتوي.*2/);
+  assert.match(describeReview(a.results[1]),/داخل.*1/);
+  assert.match(describeReview({reason:'Spatial check incomplete'}),/لم يكتمل/);
+});
+test('summarizes contacts without claiming road frontage',async()=>{
+  const {contactSummary}=await import('../smart-plan.mjs');
+  assert.match(contactSummary({complete:true,shared_edges:[[0,1,10],[1,2,2.5]],point_contacts:[[0,2]]}),/12.50.*1/);
+  assert.equal(contactSummary(undefined),'');
+});

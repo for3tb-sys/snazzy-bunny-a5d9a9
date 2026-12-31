@@ -74,6 +74,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
     counted[row.status]++;
   }
   if (!states.every(state=>counted[state]===a.counts[state])) invalid();
+  validateSpatial(a,invalid);
   return result;
 }
 export function formatArea(value, minimum) {
@@ -110,11 +111,11 @@ if (typeof document!=='undefined') {
       const body=buildPayload($('file').files[0],$('layer').value,$('unit').value,$('min').value,$('reference').value);
       const result=await submitPlan(apiOrigin(window.location),$('access').value,body);
       const a=result.analysis;$('scope').textContent='فحص المساحة فقط، باستخدام مضلعات LWPOLYLINE المغلقة والمستقيمة والوحدات المدخلة. مستبعد: '+result.skipped_polylines;
-      $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review;
+      $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
         for(const val of [row.feature_index+1,formatArea(row.area_m2??row.measured_area_m2,a.min_area_m2),
-          row.status==='needs_review'?reviewLabel(row.reason):labels[row.status],formatArea(row.deficit_m2)]){
+          row.status==='needs_review'?describeReview(row):labels[row.status],formatArea(row.deficit_m2)]){
           const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);tr.append(td);}
         $('rows').append(tr);}
       $('results').hidden=false;$('status').textContent=a.results.some(r=>r.reason==='Site boundary only')
@@ -125,3 +126,65 @@ if (typeof document!=='undefined') {
   });
 }
 
+
+function validateSpatial(a,invalid) {
+  const r=a.relationships;
+  if (r===undefined) {
+    if (a.results.some(row=>row.conflicts || row.issues)) invalid();
+    return; // Older server responses do not claim a topology check.
+  }
+  if (!r || typeof r.complete!=='boolean' || !Array.isArray(r.evaluated_features) ||
+      !Array.isArray(r.shared_edges) || !Array.isArray(r.point_contacts)) invalid();
+  const valid=new Set(r.evaluated_features);
+  if (valid.size!==r.evaluated_features.length ||
+      [...valid].some(i=>!Number.isInteger(i)||i<0||i>=a.results.length)) invalid();
+  const inverse=new Map([['inside','contains'],['contains','inside'],['overlap','overlap'],['duplicate','duplicate']]);
+  const links=new Map(), seen=new Set();
+  for(const row of a.results) {
+    const i=row.feature_index;
+    if (row.status!=='needs_review' && (!r.complete || !valid.has(i))) invalid();
+    if (row.conflicts==null && row.issues==null) {
+      if (row.reason==='Parcel boundary conflict'||row.reason==='Duplicate parcel boundary') invalid();
+      continue;
+    }
+    if (!r.complete || !valid.has(i) || row.status!=='needs_review' || !Array.isArray(row.conflicts) ||
+        !row.conflicts.length || !Array.isArray(row.issues) || row.measured_area_m2!=null) invalid();
+    const kinds=new Set();
+    for (const c of row.conflicts) {
+      const j=c?.feature_index, key=i+':'+j;
+      if (!valid.has(j)||i===j||!inverse.has(c.kind)||links.has(key)) invalid();
+      links.set(key,c.kind);
+      kinds.add(c.kind);
+    }
+    if (new Set(row.issues).size!==kinds.size || row.issues.some(k=>!kinds.has(k))) invalid();
+  }
+  for (const [key,kind] of links) {
+    const [i,j]=key.split(':');
+    if (links.get(j+':'+i)!==inverse.get(kind)) invalid();
+  }
+  for (const [list,n] of [[r.shared_edges,3],[r.point_contacts,2]]) {
+    for (const pair of list) {
+      if (!r.complete || !Array.isArray(pair)||pair.length!==n) invalid();
+      const [i,j,length]=pair, key=i+':'+j;
+      if (!valid.has(i)||!valid.has(j)||i>=j||links.has(key)||seen.has(key)||
+          (n===3&&(!Number.isFinite(length)||length<=0))) invalid();
+      seen.add(key);
+    }
+  }
+}
+
+export function describeReview(row) {
+  if (row.reason==='Spatial check incomplete') return 'لم يكتمل فحص العلاقات المكانية. راجع حدود القطع قبل اتخاذ قرار.';
+  if (!row.conflicts?.length) return reviewLabel(row.reason);
+  const phrases={overlap:'تتداخل مع',contains:'تحتوي على',inside:'تقع داخل',duplicate:'تتطابق حدودها مع'};
+  const items=row.conflicts.slice(0,8).map(c=>phrases[c.kind]+' القطعة '+(c.feature_index+1));
+  if (row.conflicts.length>8) items.push('وعلاقات إضافية عددها '+(row.conflicts.length-8));
+  return 'تحتاج مراجعة — '+items.join('، ');
+}
+
+export function contactSummary(r) {
+  if (!r) return '';
+  if (!r.complete) return ' | لم يكتمل فحص العلاقات المكانية';
+  const length=r.shared_edges.reduce((n,pair)=>n+pair[2],0);
+  return ' | مجموع أطوال الحدود المشتركة بين أزواج المضلعات المفحوصة '+formatArea(length)+' م | حالات التلامس النقطي '+r.point_contacts.length;
+}

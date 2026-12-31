@@ -25,3 +25,11 @@
 #layer-choices{display:flex;gap:.6rem;flex-wrap:wrap}
 #layer-choices button{font:inherit;color:#13384b;background:white;border:1px solid #658597;border-radius:8px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;padding:.65rem 1rem;min-height:44px}
 #layer-choices button:hover,#layer-choices button:focus-visible{background:#13384b;color:white}
+.review-tools{display:flex;flex-wrap:wrap;align-items:end;gap:.8rem;background:#f1f6f8;padding:1rem;border-radius:12px}
+.review-tools label{flex:1 1 12rem;min-width:0}
+.review-tools select,.review-tools input,.review-tools button{min-height:44px;font:inherit;margin-top:.4rem}
+.review-tools select{width:100%;border:1px solid #bdc9d4;border-radius:8px;background:white;color:#182f49;padding:.5rem}
+.review-tools button{border:0;background:#13384b;color:white;border-radius:8px;padding:.5rem 1rem;cursor:pointer}
+#row-total,#layer-total{margin:.6rem 0;font-size:.92rem}
+.cad-table summary{cursor:pointer;color:#12645e;font-weight:700;padding:.5rem 0}
+.cad-table details div{max-height:12rem;overflow:auto;line-height:1.9}

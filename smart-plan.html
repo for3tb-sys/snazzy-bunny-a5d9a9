@@ -23,7 +23,25 @@
 <div id="layer-panel" hidden>
 <h3 id="layer-title">طبقات أخرى في الرسم</h3>
 <p>اختر اسمًا لتعبئة حقل الطبقة فقط. تحقّق من أنها تمثل حدود القطع قبل إعادة الرفع.</p>
+<label for="layer-query">بحث في الطبقات المقترحة</label>
+<input type="search" id="layer-query" maxlength="255" autocomplete="off">
+<p id="layer-total" role="status"></p>
 <div id="layer-choices" role="group" aria-labelledby="layer-title"></div>
 </div></section>
-<section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div><div class="cad-table"><table><thead><tr><th>القطعة</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div>
+<div class="review-tools">
+<label for="verdict">تصفية النتائج
+<select id="verdict">
+<option value="">كل النتائج</option><option value="fail">أقل من الحد</option>
+<option value="needs_review">يحتاج مراجعة</option><option value="pass">مطابق للحد</option>
+<optgroup label="تعارضات الحدود">
+<option value="overlap">تداخل</option><option value="duplicate">حدود مكررة</option>
+<option value="inside">داخل قطعة أخرى</option><option value="contains">تحتوي على قطعة أخرى</option>
+</optgroup></select></label>
+<label for="row-number">رقم الصف في الفحص
+<input id="row-number" type="search" inputmode="numeric" maxlength="6" placeholder="مثال ١٢" autocomplete="off"></label>
+<button id="all-rows" type="button">عرض الكل</button>
+</div>
+<p role="status" id="row-total"></p>
+<div class="cad-table"><table><thead><tr><th>رقم الصف</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main><script type="module" src="smart-plan.mjs"></script></body></html>

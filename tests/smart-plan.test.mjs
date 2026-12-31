@@ -181,7 +181,7 @@ test('shows ambiguity and dangles instead of counting empty faces',async()=>{
 });
 
 function fixture(){
-  const ids=['cad-form','file','access','run','confirmed','layer','unit','min','reference','results','summary','scope','rows','status','cancel','clear','layer-panel','layer-choices'];
+  const ids=['cad-form','file','access','run','confirmed','layer','unit','min','reference','results','summary','scope','rows','status','cancel','clear','layer-panel','layer-choices','layer-query','layer-total','verdict','row-number','row-total','all-rows'];
   const node=()=>({listeners:{},dataset:{},value:'',textContent:'',children:[],hidden:false,disabled:false,
     addEventListener(k,f){this.listeners[k]=f;},replaceChildren(){this.children=[];},append(v){this.children.push(v);},
     setAttribute(k,v){this[k]=v;},focus(){this.focused=true;},reset(){this.wasReset=true;}});
@@ -297,4 +297,64 @@ test('file change and reset remove previous layer names',async()=>{
 test('no empty chooser and at most 30 options',async()=>{
   assert.equal((await layerForm(['PARCEL',''])).nodes['layer-panel'].hidden,true);
   assert.equal((await layerForm(Array.from({length:35},(_,i)=>String(i)))).buttons.length,30);
+});
+
+async function resultsForm(size=12) {
+  const f=fixture();
+  const {bindReview}=await import('../smart-plan.mjs');
+  const results=Array.from({length:size},(_,feature_index)=>({feature_index,status:'pass',area_m2:500,deficit_m2:0}));
+  results[1]={feature_index:1,status:'fail',area_m2:300,deficit_m2:100};
+  const peers=Array.from({length:9},(_,i)=>({feature_index:i+2,kind:i===8?'contains':'overlap'}));
+  results[0]={feature_index:0,status:'needs_review',area_m2:null,issues:['overlap','contains'],conflicts:peers};
+  for(const peer of peers){
+    const kind=peer.kind==='contains'?'inside':'overlap';
+    results[peer.feature_index]={feature_index:peer.feature_index,status:'needs_review',area_m2:null,
+      issues:[kind],conflicts:[{feature_index:0,kind}]};
+  }
+  bindReview(f.doc,{hostname:'localhost'},async()=>({selected_layer:'PARCEL',skipped_polylines:0,
+    analysis:{min_area_m2:400,counts:{pass:size-11,fail:1,needs_review:10},results}}));
+  await f.submit();
+  const n=f.nodes;
+  return {f,n,visible:()=>n.rows.children.filter(r=>!r.hidden).map(r=>Number(r.dataset.number)),
+    select:v=>{n.verdict.value=v;n.verdict.listeners.change();},
+    search:v=>{n['row-number'].value=v;n['row-number'].listeners.input();}};
+}
+test('layer search matches names only and does not resend',async()=>{
+  const f=await layerForm(['PLOTS','SiteBoundary','حدود القطع']);
+  const q=f.nodes['layer-query'];
+  for(const [term,expected] of [['plots',1],['حدود',1],['قياس',0],['',3]]){
+    q.value=term;q.listeners.input();
+    assert.equal(f.buttons.filter(b=>!b.hidden).length,expected);
+  }
+  assert.equal(f.requests(),1);
+});
+test('filtering spatial issues preserves direction and totals',async()=>{
+  const {n,visible,select}=await resultsForm();
+  const summary=n.summary.textContent;
+  select('contains');assert.deepEqual(visible(),[1]);
+  select('inside');assert.deepEqual(visible(),[11]);
+  select('overlap');assert.equal(visible().length,9);
+  select('fail');assert.deepEqual(visible(),[2]);
+  select('needs_review');assert.equal(visible().length,10);
+  assert.equal(n.summary.textContent,summary);
+});
+test('full conflict list includes ninth counterpart',async()=>{
+  const {n}=await resultsForm();
+  const more=n.rows.children[0].children[2].children[0];
+  assert.match(more.children[1].textContent,/تحتوي على القطعة 11/);
+});
+test('2000 rows support Arabic and Western digits with exact matching',async()=>{
+  const {n,visible,select,search}=await resultsForm(2000);
+  for(const term of ['٢٠٠٠','2000','۲۰۰۰']){search(term);assert.deepEqual(visible(),[2000]);}
+  for(const term of ['2e3','0','-2','2.0','2001']){search(term);assert.deepEqual(visible(),[]);}
+  search('٢');select('pass');assert.deepEqual(visible(),[]);
+  assert.match(n['row-total'].textContent,/لا توجد/);
+  n['all-rows'].listeners.click();assert.equal(visible().length,2000);
+});
+test('changing file clears prior filter and counts',async()=>{
+  const {f,n,select,search}=await resultsForm();
+  select('fail');search('٢');f.edit('file');
+  for(const key of ['verdict','row-number']) assert.equal(n[key].value,'');
+  assert.equal(n['row-total'].textContent,'');
+  assert.equal(n.rows.children.length,0);
 });

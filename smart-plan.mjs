@@ -142,10 +142,44 @@ export function bindReview(document,location,send=submitPlan) {
     form.setAttribute('aria-busy',String(on));
   }
   const choices=$('layer-choices');
+  function filterLayers(){
+    const query=$('layer-query').value.trim().toLowerCase();
+    let shown=0;
+    for(const button of choices.children){
+      button.hidden=!button.dataset.name.toLowerCase().includes(query);
+      if(!button.hidden) shown++;
+    }
+    $('layer-total').textContent=shown?'المعروض '+shown+' من '+choices.children.length:'لا توجد طبقة بهذا الاسم ضمن المقترحات.';
+  }
+  $('layer-query').addEventListener('input',filterLayers);
+
+  function filterRows(){
+    const verdict=$('verdict').value;
+    const query=$('row-number').value.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
+    const number=query===''?null:/^[0-9]+$/.test(query)?Number(query):NaN;
+    const rows=$('rows').children;
+    let shown=0;
+    for(const tr of rows){
+      const match=!verdict || tr.dataset.status===verdict || tr.dataset.kinds.split(' ').includes(verdict);
+      tr.hidden=!match || (number!==null && Number(tr.dataset.number)!==number);
+      if(!tr.hidden) shown++;
+    }
+    $('row-total').textContent=shown?'المعروض '+shown+' من '+rows.length+' · الأرقام حسب ترتيب الفحص'
+      :'لا توجد نتائج تطابق التصفية. اضغط عرض الكل لاستعادة الصفوف.';
+  }
+  function resetFilters(){
+    $('verdict').value='';
+    $('row-number').value='';
+    $('row-total').textContent='';
+  }
+  $('verdict').addEventListener('change',filterRows);
+  $('row-number').addEventListener('input',filterRows);
+  $('all-rows').addEventListener('click',()=>{resetFilters();filterRows();});
   function showChoices(error){
     for(const name of error.layers){
       const button=document.createElement('button');
       button.type='button';
+      button.dataset.name=name;
       button.dir='auto';
       button.textContent=name+(siteLayer(name)?' — قياس الموقع فقط':'');
       button.addEventListener('click',()=>{
@@ -157,10 +191,14 @@ export function bindReview(document,location,send=submitPlan) {
       });
       choices.append(button);
     }
+    if(error.layers.length) filterLayers();
     $('layer-panel').hidden=!error.layers.length;
     $('status').textContent=error.summary;
   }
   function discard(){
+    resetFilters();
+    $('layer-query').value='';
+    $('layer-total').textContent='';
     choices.replaceChildren();
     $('layer-panel').hidden=true;
     $('results').hidden=true;
@@ -207,13 +245,27 @@ export function bindReview(document,location,send=submitPlan) {
       $('scope').textContent='الملف '+body.get('file').name+' | الطبقة '+result.selected_layer+
         ' | المقياس '+body.get('meters_per_unit')+' متر لكل وحدة | الحد '+a.min_area_m2+' م² | المرجع '+a.rule_reference+' — '+
         (diagnostic?' '+diagnostic:' عدد الخطوط المركبة المستبعدة '+result.skipped_polylines);
-      $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
+      $('summary').textContent='إجمالي الفحص · مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
+        tr.dataset.number=String(row.feature_index+1);
+        tr.dataset.kinds=(row.issues||[]).join(' ');
         for(const val of [row.feature_index+1,formatArea(row.area_m2??row.measured_area_m2,a.min_area_m2),
           row.status==='needs_review'?describeReview(row):labels[row.status],formatArea(row.deficit_m2)]){
-          const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);tr.append(td);}
+          const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);
+          if(tr.children.length===2 && row.conflicts?.length>8){
+            const more=document.createElement('details');
+            const title=document.createElement('summary');
+            title.textContent='عرض بقية التعارضات ('+(row.conflicts.length-8)+')';
+            more.append(title);
+            const extra=document.createElement('div');
+            extra.textContent=row.conflicts.slice(8).map(conflictText).join('، ');
+            more.append(extra);
+            td.append(more);
+          }
+          tr.append(td);}
         $('rows').append(tr);}
+      filterRows();
       $('results').hidden=false;$('status').textContent=isSiteReview(result)
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
         : diagnostic?'فحص جزئي. راجع تفاصيل العناصر خارج فحص المساحة.':completionText(result.skipped_polylines,a.counts.needs_review);
@@ -275,11 +327,15 @@ function validateSpatial(a,invalid) {
   }
 }
 
+function conflictText(c){
+  const phrases={overlap:'تتداخل مع',contains:'تحتوي على',inside:'تقع داخل',duplicate:'تتطابق حدودها مع'};
+  return phrases[c.kind]+' القطعة '+(c.feature_index+1);
+}
+
 export function describeReview(row) {
   if (row.reason==='Spatial check incomplete') return 'لم يكتمل فحص العلاقات المكانية. راجع حدود القطع قبل اتخاذ قرار.';
   if (!row.conflicts?.length) return reviewLabel(row.reason);
-  const phrases={overlap:'تتداخل مع',contains:'تحتوي على',inside:'تقع داخل',duplicate:'تتطابق حدودها مع'};
-  const items=row.conflicts.slice(0,8).map(c=>phrases[c.kind]+' القطعة '+(c.feature_index+1));
+  const items=row.conflicts.slice(0,8).map(conflictText);
   if (row.conflicts.length>8) items.push('وعلاقات إضافية عددها '+(row.conflicts.length-8));
   return 'تحتاج مراجعة — '+items.join('، ');
 }

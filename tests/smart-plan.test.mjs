@@ -536,3 +536,20 @@ test('source polygon blocks substituted regularity and spurious angular exclusio
   result.review.rings[0]=[[0,0],[20,0],[21,20],[1,20],[0,0]];
   assert.throws(()=>checkMatrix(result,data,()=>{throw Error('shape');}));
 });
+
+test('DXF declaration references stay with the corresponding exported evidence',async()=>{
+  const {result,data}=matrixCase(),m=result.review.checks;
+  Object.assign(m.rows[0].find(x=>x.id==='RYD-1012'),{state:'verify',reason:'ambiguous',handles:['A2','B4']});
+  m.summary.counts.missing--;m.summary.counts.verify++;
+  checkMatrix(result,data,()=>{throw Error('invalid');});
+  const xml=await workbook(result,[],[]).text();
+  assert.match(xml,/#A2، #B4/);
+});
+test('rejects malformed CAD references and references on geometry',()=>{
+  for(const [code,h] of [['RYD-1012',['=1']],['RYD-1012',[23]],['RYD-1012',[]],
+    ['RYD-1012',['1','2','3','4','5']],['RYD-1010',['AB']]]){
+    const {result,data}=matrixCase();
+    result.review.checks.rows[0].find(x=>x.id===code).handles=h;
+    assert.throws(()=>checkMatrix(result,data,()=>{throw Error('invalid');}));
+  }
+});

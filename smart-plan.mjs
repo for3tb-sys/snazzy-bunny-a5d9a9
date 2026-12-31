@@ -1079,6 +1079,10 @@ export function checkMatrix(result,body,invalid){
     for(const item of row){
       if(!item||!codes.includes(item.id)||!Object.hasOwn(count,item.state)||!validDecision(m.rules[item.id],item))invalid();
       const r=m.rules[item.id];
+      if(item.handles!==undefined&&(
+        result.reader!=='dxf'||!declarations.includes(r.key)||!Array.isArray(item.handles)||
+        !item.handles.length||item.handles.length>4||
+        item.handles.some(h=>typeof h!=='string'||!/^[0-9A-F]{1,16}$/.test(h))))invalid();
       if(item.state==='excluded'){
         if(!shape||shape.ambiguous)invalid();
         if(r.key==='rectangle'){
@@ -1119,7 +1123,8 @@ function parcelState(m,i){
   return ['fail','incomplete','verify','missing','pass'].find(k=>row.some(x=>x.state===k))||'verify';
 }
 function ruleNote(x,r){
-  return reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
+  const note=reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
+  return x.handles?.length?note+' · معرّفات نصوص DXF (حتى 4) '+x.handles.map(h=>'#'+h).join('، '):note;
 }
 function appendProvisions(doc,cell,m,i){
   const panel=doc.createElement('details'),title=doc.createElement('summary');

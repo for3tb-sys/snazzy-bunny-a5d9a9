@@ -2,7 +2,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>مسار APC | فحص المخططات</title>
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
-<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="smart-plan.css">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="smart-plan.css?v=review2">
 </head><body><main class="cad-shell">
 <header><a href="index.html">مسار APC</a><span class="cad-pill">فحص أولي | CAD</span></header>
 <section class="cad-intro"><h1>فحص مساحات قطع الأراضي</h1>
@@ -31,6 +31,10 @@
 <div><label for="unit">عدد الأمتار لكل وحدة رسم</label><input id="unit" type="number" step="any" min="0.000000001" max="1000" value="1" required></div>
 <div><label for="min">أقل مساحة (م²)</label><input id="min" type="number" step="any" min="0.000000001" max="1000000000" placeholder="أدخل الحد" required></div>
 <div><label for="reference">مرجع الاشتراط</label><input id="reference" maxlength="500" required placeholder="مثال: اشتراط افتراضي للاختبار"></div></div>
+<details class="policy"><summary>فحص حدود الموقع والطرق · اختياري لملفات DXF</summary>
+<p>استخدم طبقات مستقلة من مضلعات LWPOLYLINE مغلقة مستقيمة، ومضلعًا واحدًا للموقع. تنطبق المراجعة المكانية حتى 500 عنصر ضمن سعة العرض. طول التلامس لا يثبت وجود مدخل نظامي.</p>
+<div class="cad-grid"><label>طبقة حدود الموقع<input id="site-layer" maxlength="255"></label><label>طبقة مضلعات الطرق<input id="road-layer" maxlength="255"></label></div>
+</details>
 <label class="cad-confirm"><input id="parcels" type="checkbox"> تحققت من أن الطبقة تضم حدود قطع الأراضي فقط. اترك الخيار فارغًا إذا لم تتأكد، وستظهر النتائج للمراجعة.</label>
 <label class="cad-confirm"><input id="confirmed" type="checkbox" required> أؤكد الوحدات والطبقة ومرجع الاشتراط، وأن الملف مسموح باستخدامه.</label>
 <div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
@@ -50,9 +54,14 @@
 <h3>الدليل ونطاق التحقق</h3><p id="citation"></p>
 <p id="confidence"></p><ul id="checks"></ul>
 <figure id="drawing"><figcaption>حدود الرسم · اختر مضلعًا للانتقال إلى صفه</figcaption>
-<div id="plot"></div><p id="legend">أخضر مطابق للحد · أحمر أقل من الحد · برتقالي للمراجعة</p>
+<div id="plot"></div><p id="legend">أخضر مطابق للحد · أحمر أقل من الحد · أصفر لنقص البيانات · برتقالي للتحقق · داكن لعدم اكتمال الفحص · الخط الرمادي المتقطع للمعاينة فقط</p>
 <div class="cad-actions"><button type="button" id="zoom-in">تكبير</button><button type="button" id="zoom-out">تصغير</button><button type="button" id="zoom-reset">كامل الرسم</button></div></figure>
 <p id="advice"></p>
+<section class="policy" id="agents"><h3>مراجعة الوكلاء العشرة · اختيارية</h3>
+<p>عند توفر نموذج محلي جاهز، يراجع كل وكيل مؤشرات محددة في جلسة مستقلة. لا يُرسل الرسم أو رمز الدخول للنموذج. الآراء استشارية ولا تغير نتيجة الفحص.</p>
+<div class="cad-actions"><button type="button" id="run-agents">تشغيل المراجعة محليًا</button>
+<button type="button" id="stop-agents" hidden>إيقاف</button></div>
+<p role="status" id="agent-status"></p><ol id="agent-list"></ol></section>
 <div class="cad-actions"><button type="button" id="pdf">طباعة أو حفظ PDF</button><button type="button" id="excel">تنزيل Excel</button></div>
 <p class="export-note">يشمل التصدير جميع الصفوف مهما كانت التصفية. احفظ التقرير في مكان آمن.</p>
 </section>
@@ -61,6 +70,7 @@
 <select id="verdict">
 <option value="">كل النتائج</option><option value="fail">أقل من الحد</option>
 <option value="needs_review">يحتاج مراجعة</option><option value="pass">مطابق للحد</option>
+<optgroup label="أسباب المراجعة"><option value="missing">بيانات ناقصة</option><option value="verify">يحتاج تحققًا</option><option value="incomplete">نتيجة غير مكتملة</option></optgroup>
 <optgroup label="تعارضات الحدود">
 <option value="overlap">تداخل</option><option value="duplicate">حدود مكررة</option>
 <option value="inside">داخل قطعة أخرى</option><option value="contains">تحتوي على قطعة أخرى</option>
@@ -71,4 +81,4 @@
 </div>
 <p role="status" id="row-total"></p>
 <div class="cad-table"><table><thead><tr><th>رقم الصف</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
-</main><script type="module" src="smart-plan.mjs"></script></body></html>
+</main><script type="module" src="smart-plan.mjs?v=review2"></script></body></html>

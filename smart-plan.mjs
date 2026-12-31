@@ -37,6 +37,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (res.status===429) throw new Error('طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة يدويًا.');
   if (res.status===422) {
     const d=(await res.json().catch(()=>null))?.detail;
+    if(d?.code==='reference_layers') throw new Error('اختر طبقات مختلفة للقطع والموقع والطرق في ملف DXF.');
     if(d?.code==='scope_or_rule_conflict') throw new Error('تعارضت الفئة أو المساحة أو نطاق التطبيق مع دليل الفحص.');
     if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
       throw new Error('تختلف الوحدة المدخلة عن وحدة الإدراج في الملف ('+d.meters_per_unit+' متر لكل وحدة). تحقّق من مقياس الرسم قبل إعادة الفحص.');
@@ -119,6 +120,8 @@ export function formatArea(value, minimum) {
 
 export function reviewLabel(reason) {
   switch (reason) {
+    case 'Reference layer incomplete': return 'تعذر التحقق من طبقة مرجعية';
+    case 'Reference geometry conflict': return 'راجع حدود الموقع أو اتصال الطريق';
     case 'Unknown drawing unit': return 'وحدة غير مؤكدة — راجع وحدة الإدراج في الرسم';
     case 'Unconfirmed parcel layer': return 'تحقق من نوع الطبقة قبل حكم المساحة';
     case 'Site boundary only': return 'حدود الموقع المحتملة — قياس فقط، دون حكم على القطع';
@@ -139,7 +142,7 @@ export function completionText(skipped, review) {
 export function bindReview(document,location,send=submitPlan) {
   const $=id=>document.getElementById(id), form=$('cad-form');
   const report=$('profile') ? setupReport(document,$) : null;
-  const labels={pass:'مطابق للحد المدخل',fail:'أقل من الحد المدخل',needs_review:'يحتاج مراجعة'};
+
   let active=null;
   function busy(on){
     $('run').disabled=on;
@@ -165,7 +168,7 @@ export function bindReview(document,location,send=submitPlan) {
     const rows=$('rows').children;
     let shown=0;
     for(const tr of rows){
-      const match=!verdict || tr.dataset.status===verdict || tr.dataset.kinds.split(' ').includes(verdict);
+      const match=!verdict || tr.dataset.status===verdict || tr.dataset.reviewState===verdict || tr.dataset.kinds.split(' ').includes(verdict);
       tr.hidden=!match || (number!==null && Number(tr.dataset.number)!==number);
       if(!tr.hidden) shown++;
     }
@@ -223,6 +226,9 @@ export function bindReview(document,location,send=submitPlan) {
   form.addEventListener('input',event=>{
     if(event.target===$('access')) return;
     if(report && [ $('file'),$('layer') ].includes(event.target)){
+      if(event.target===$('file')){
+        $('site-layer').value='';$('road-layer').value='';
+      }
       $('parcels').checked=false;
       $('in-scope').checked=false;
     }
@@ -258,13 +264,14 @@ export function bindReview(document,location,send=submitPlan) {
       $('scope').textContent='الملف '+body.get('file').name+' | الطبقة '+result.selected_layer+
         ' | المقياس '+body.get('meters_per_unit')+' متر لكل وحدة | الحد '+a.min_area_m2+' م² | المرجع '+a.rule_reference+' — '+
         (diagnostic?' '+diagnostic:' عدد الخطوط المركبة المستبعدة '+result.skipped_polylines);
-      $('summary').textContent='إجمالي الفحص · مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
+      $('summary').textContent='إجمالي الفحص · مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+(result.review?.unit_hint===null?'':contactSummary(a.relationships));
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
         tr.dataset.number=String(row.feature_index+1);
+        tr.dataset.reviewState=reviewState(row);
         tr.dataset.kinds=(row.issues||[]).join(' ');
         for(const val of [row.feature_index+1,formatArea(row.area_m2??row.measured_area_m2,a.min_area_m2),
-          row.status==='needs_review'?describeReview(row):labels[row.status],formatArea(row.deficit_m2)]){
+          judgment(row)+contextText(result,row.feature_index),formatArea(row.deficit_m2)]){
           const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);
           if(tr.children.length===2 && row.conflicts?.length>8){
             const more=document.createElement('details');
@@ -504,7 +511,24 @@ export const profiles={
   }
 };
 
-const kindLabel={site:'حدود موقع',road:'طرق',park:'مساحات خضراء',block:'بلوكات',building:'مبانٍ',parcel:'قطع',unknown:'غير محدد'};
+export function reviewState(row){
+  if(row.status!=='needs_review')return row.status;
+  if(row.reason==='Spatial check incomplete')return 'incomplete';
+  if(['Unknown drawing unit','Reference layer incomplete','Unconfirmed parcel layer'].includes(row.reason))return 'missing';
+  return 'verify';
+}
+const stateLabels={pass:'مطابق للحد',fail:'أقل من الحد',missing:'بيانات ناقصة',verify:'يحتاج تحققًا',incomplete:'نتيجة غير مكتملة'};
+function judgment(row){
+  const label=stateLabels[reviewState(row)];
+  return row.status==='needs_review'?label+' · '+describeReview(row):label;
+}
+function contextText(result,i){
+  const c=result.review?.context?.rows?.[i];
+  if(!c) return '';
+  return (c.outside==null?'':' · خارج الموقع '+formatArea(c.outside)+' م²')+
+    (c.road_overlap==null?'':' · تداخل الطرق '+formatArea(c.road_overlap)+' م² · تلامس '+formatArea(c.road_contact)+' م');
+}
+const kindLabel={annotation:'تعليقات أو عناصر غير مخصصة للقطع',site:'حدود موقع',road:'طرق',park:'مساحات خضراء',block:'بلوكات',building:'مبانٍ',parcel:'قطع',unknown:'غير محدد'};
 export function validateReview(result,body,invalid){
   const v=result.review,a=result.analysis,code=body.get('profile'),rule=profiles[code];
   if(v?.version!==2 || !Object.hasOwn(kindLabel,v.kind) || !a.relationships ||
@@ -522,6 +546,29 @@ export function validateReview(result,body,invalid){
       (a.counts.pass||a.counts.fail)) invalid();
   if(v.gaps!==null && (!Number.isSafeInteger(v.gaps?.count)||v.gaps.count<0||
       !Number.isFinite(v.gaps.area_m2)||v.gaps.area_m2<0)) invalid();
+  const site=body.get('site_layer'),road=body.get('road_layer'),ctx=v.context;
+  if(site||road){
+    if(!['checked','incomplete'].includes(ctx?.status))invalid();
+    if(ctx.status==='incomplete'){
+      if(a.counts.pass||a.counts.fail) invalid();
+    }else{
+      if(!Array.isArray(ctx.rows)||ctx.rows.length!==a.results.length) invalid();
+      for(const [i,c] of ctx.rows.entries()){
+        for(const [key,enabled] of [['outside',site],['road_overlap',road],['road_contact',road]]){
+          if(enabled?(!Number.isFinite(c?.[key])||c[key]<0):c?.[key]!==null) invalid();
+        }
+        if((c.outside||c.road_overlap||c.road_contact===0)&&a.results[i].status!=='needs_review')invalid();
+      }
+    }
+  }else if(ctx!=null)invalid();
+  if(v.auxiliary){
+    let count=0;
+    if(!Array.isArray(v.auxiliary.paths)||v.auxiliary.paths.length>300||typeof v.auxiliary.partial!=='boolean')invalid();
+    for(const path of v.auxiliary.paths){
+      if(!Array.isArray(path)||path.length<2||(count+=path.length)>8000||
+        !path.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e8)))invalid();
+    }
+  }
   let budget=60000;
   for(const [index,ring] of v.rings.entries()){
     if(ring===null) continue;
@@ -559,7 +606,8 @@ export function audit(result){
     ['وحدة الإدراج',()=>v.unit_hint?null:'الوحدة غير مثبتة في الرسم'],
     ['تغطية العناصر',()=>omitted||g.line_count||result.skipped_polylines?'فحص جزئي، راجع المستبعدات والخطوط':null],
     ['سلامة المضلعات',()=>a.relationships.evaluated_features.length===a.results.length?null:'توجد أشكال لم تدخل الفحص المكاني'],
-    ['العلاقات المكانية',()=>!a.relationships.complete?'لم يكتمل الفحص':pairs?'أزواج متعارضة '+pairs:null],
+    ['العلاقات المكانية',()=>v.context?.status==='incomplete'?'طبقات مرجعية ناقصة':
+      v.context?.rows?.some(c=>c.outside||c.road_overlap||c.road_contact===0)?'راجع حدود الموقع واتصال الطرق':!a.relationships.complete?'لم يكتمل الفحص':pairs?'أزواج متعارضة '+pairs:null],
     ['الفراغات المغلقة',()=>!v.gaps?'تعذر التقييم':v.gaps.count?'فراغات محتملة '+v.gaps.count+' بمساحة '+formatArea(v.gaps.area_m2)+' م². قد تكون مقصودة':null],
     ['إعادة حساب المساحة',()=>v.rings.every((ring,i)=>ring&&a.results[i].area_m2!=null&&
       Math.abs(checkArea(ring)-a.results[i].area_m2)<=Math.max(1e-7,a.results[i].area_m2*1e-8))?null:'تعذر التحقق المستقل من كل المساحات'],
@@ -593,13 +641,13 @@ function drawPlan(doc,$,result){
   $('zoom-in').onclick=()=>{zoom=Math.min(64,zoom*2);view();};
   $('zoom-out').onclick=()=>{zoom=Math.max(1,zoom/2);if(zoom===1)reset();else view();};
   $('zoom-reset').onclick=reset;
-  const names={pass:'مطابق للحد',fail:'أقل من الحد',needs_review:'يحتاج مراجعة'};
+
   for(const [i,ring] of rings.entries()){
     if(!ring) continue;
     const row=result.analysis.results[i],shape=make('polygon'),title=make('title');
     shape.setAttribute('points',ring.map(([x,y])=>(x-left)+','+(top-y)).join(' '));
-    shape.setAttribute('fill',({pass:'#167865',fail:'#b03242',needs_review:'#dc8d21'})[row.status]);
-    title.textContent='صف '+(i+1)+' · '+names[row.status];
+    shape.setAttribute('fill',({pass:'#167865',fail:'#b03242',verify:'#dc7921',missing:'#e6bb21',incomplete:'#26354a'})[reviewState(row)]);
+    title.textContent='صف '+(i+1)+' · '+stateLabels[reviewState(row)];
     shape.append(title);
     shape.onclick=()=>{
       const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
@@ -610,6 +658,11 @@ function drawPlan(doc,$,result){
       $('row-total').scrollIntoView({block:'center'});
     };
     svg.append(shape);
+  }
+  for(const points of result.review.auxiliary?.paths||[]){
+    const line=make('polyline');
+    line.setAttribute('points',points.map(([x,y])=>(x-left)+','+(top-y)).join(' '));
+    svg.append(line);
   }
   reset();container.append(svg);
 }
@@ -641,12 +694,15 @@ export function workbook(result,metadata,checks){
   const esc=x=>String(x??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu,'')
     .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   const a=result.analysis;
-  const labels={fail:'أقل من الحد',pass:'مطابق للحد',needs_review:'للمراجعة'};
+
   const tables=[
     ['المراجعة',[['البند','القيمة'],...metadata,...checks.map(c=>[c.name,c.note])]],
-    ['القطع',[['صف الفحص','المساحة م²','الحد م²','النقص م²','النتيجة','التفصيل','المرجع'],
+    ['القطع',[['صف الفحص','المساحة م²','الحد م²','النقص م²','النتيجة','التفصيل','المرجع','خارج الموقع م²','تداخل الطرق م²','تلامس الطرق م'],
       ...a.results.map(r=>[r.feature_index+1,r.area_m2??r.measured_area_m2,a.min_area_m2,r.deficit_m2,
-        labels[r.status],r.status==='needs_review'?describeReview(r):'',a.rule_reference])]],
+        stateLabels[reviewState(r)],r.status==='needs_review'?describeReview(r) :'',a.rule_reference,
+        result.review?.context?.rows?.[r.feature_index]?.outside,
+        result.review?.context?.rows?.[r.feature_index]?.road_overlap,
+        result.review?.context?.rows?.[r.feature_index]?.road_contact])]],
     ['التعارضات',[['الصف','الصف الآخر','العلاقة'],
       ...a.results.flatMap(r=>(r.conflicts||[]).filter(c=>r.feature_index<c.feature_index)
         .map(c=>[r.feature_index+1,c.feature_index+1,conflictText(c)]))]]
@@ -673,6 +729,7 @@ export function workbook(result,metadata,checks){
 }
 
 function setupReport(doc,$){
+  let agents=null;
   const selector=$('profile');
   for(const [id,p] of Object.entries(profiles)){
     const option=doc.createElement('option');
@@ -696,11 +753,19 @@ function setupReport(doc,$){
     const code=selector.value;
     if(code&&(!profiles[code]||profiles[code].review||!$('in-scope').checked||!$('parcels').checked))
       throw new Error('أكّد نطاق الدليل ونوع الطبقة لتطبيق فئة القطع.');
+    const site=$('site-layer').value.trim(),road=$('road-layer').value.trim();
+    const names=[site,road,body.get('parcel_layer')].filter(Boolean).map(n=>n.toLowerCase());
+    if((site||road)&&(!/\.dxf$/i.test(body.get('file').name)||new Set(names).size!==names.length||
+      names.some(n=>/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(n))))
+      throw new Error('استخدم ملف DXF وأسماء طبقات مستقلة وواضحة للموقع والطرق والقطع.');
+    if(site)body.set('site_layer',site);
+    if(road)body.set('road_layer',road);
     body.set('review_v2','true');body.set('profile',code);
     body.set('scope_confirmed',String($('in-scope').checked));
     body.set('parcel_confirmed',String($('parcels').checked));
   }
   function discard(){
+    agents?.dispose();agents=null;
     $('evidence').hidden=true;
     for(const id of ['checks','plot','confidence','citation','advice'])$(id).replaceChildren();
     for(const id of ['zoom-in','zoom-out','zoom-reset','excel','pdf']) $(id).onclick=null;
@@ -708,7 +773,10 @@ function setupReport(doc,$){
   function render(result,body){
     const v=result.review,a=result.analysis,checks=audit(result);
     const when=new Date().toISOString();
-    const citation=referenceText(v.rule);
+    const citation=referenceText(v.rule)+(v.context?
+      ' · الموقع '+(body.get('site_layer')||'غير محدد')+' · الطرق '+(body.get('road_layer')||'غير محددة')+
+      (v.context.status==='checked'?' · التلامس لا يثبت صلاحية المدخل.':' · لم يكتمل التحقق من الطبقات المرجعية.'):' لم تُطلب مقارنة بطبقات الموقع والطرق.')+
+      (v.auxiliary?' معاينة تقريبية لعناصر مساعدة خارج الحكم'+(v.auxiliary.partial?' (جزئية).':'.'):'');
     const source=body.get('file').name;
     $('citation').textContent=citation;
     const warnings=checks.filter(c=>!c.ok).length;
@@ -719,6 +787,7 @@ function setupReport(doc,$){
       item.textContent=c.name+' — '+c.note;item.dataset.ok=String(c.ok);$('checks').append(item);
     }
     const advice=[];
+    if(v.context?.status==='incomplete')advice.push('تحقق من إغلاق الطبقات المرجعية ونوع عناصرها وعددها.');
     if(!v.unit_hint) advice.push('اضبط وحدة الإدراج في الملف قبل إعادة الفحص.');
     if(!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)) advice.push('تحقق من طبقة حدود القطع.');
     if(a.counts.fail) advice.push('راجع أبعاد القطع الأقل من الحد ومقدار النقص قبل إعادة توزيع المساحات.');
@@ -726,6 +795,7 @@ function setupReport(doc,$){
     if(v.gaps?.count) advice.push('طابق الفراغات مع حدود الطرق والخدمات قبل اعتبارها أخطاء.');
     $('advice').textContent=advice.join(' ')||'استكمل تدقيق بقية الاشتراطات قبل أي اعتماد.';
     drawPlan(doc,$,result);
+    agents=bindAgents($,doc,result,checks);
     $('pdf').onclick=()=>{
       $('all-rows').click();$('zoom-reset').click();
       const folded=[...$('rows').querySelectorAll('details:not([open])')];
@@ -738,7 +808,7 @@ function setupReport(doc,$){
         ['وحدة بالمتر',Number(body.get('meters_per_unit'))],['الوقت UTC',when],['القارئ',result.reader],
         ['الدليل',citation],['مرجع الفحص',a.rule_reference],['إجمالي الفحص',$('summary').textContent],
         ['تفاصيل الفحص',$('scope').textContent],['التوصيات',$('advice').textContent]];
-      const link=doc.createElement('a'),url=URL.createObjectURL(workbook(result,meta,checks));
+      const link=doc.createElement('a'),url=URL.createObjectURL(workbook(result,[...meta,...agents.notes],checks));
       link.href=url;link.download='Masar-review.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     };
     $('evidence').hidden=false;
@@ -816,4 +886,92 @@ function bindCatalog(doc){
 if(typeof document!=='undefined'){
   bindReview(document,window.location);
   bindCatalog(document);
+}
+
+// Each reviewer has a fresh, local session. Only aggregate facts are provided.
+// Model votes are advisory and never modify areas, geometry or compliance counts.
+const roles=[
+ ['Rule provenance','Flag if no scoped catalog rule is linked.'],
+ ['Parcel identity','Flag if the layer is not identified as parcel or parcel confirmation is false.'],
+ ['Drawing scale','Flag a missing unit hint.'],
+ ['Extraction coverage','Flag excluded elements or separate line segments.'],
+ ['Geometry validation','Flag when evaluated polygons are fewer than the submitted polygons.'],
+ ['Topology','Flag conflicts, failed spatial checks or a failed reference comparison.'],
+ ['Enclosed spaces','Flag missing gap checks or interior voids.'],
+ ['Independent measurement','Flag if the measured area sample differs from the recomputed area or coverage is partial.'],
+ ['Area conformity','Flag if any parcels fall below the minimum or require manual review.'],
+ ['Map completeness','Flag any missing mapped polygons.']
+];
+export async function runReviewers(model,result,signal,onVote){
+  const options={expectedInputs:[{type:'text',languages:['en']}],expectedOutputs:[{type:'text',languages:['en']}]};
+  if(!model?.availability||await model.availability(options)!=='available')
+    throw new Error('لا يوجد نموذج محلي جاهز في هذا المتصفح. لم يُرسل شيء ولم يبدأ تنزيل.');
+  const {analysis:a,review:v,geometry_review:g}=result;
+  const sample=a.results.findIndex((r,i)=>r.area_m2!=null&&v.rings[i]);
+  const facts=[
+    {scopedRule:!!v.rule},
+    {layerKind:v.kind,confirmed:v.parcel_confirmed},
+    {unitHint:v.unit_hint},
+    {excluded:Object.values(g.excluded).reduce((n,k)=>n+k,0),lines:g.line_count,skipped:result.skipped_polylines},
+    {evaluated:a.relationships.evaluated_features.length,submitted:a.results.length},
+    {conflictedRows:a.results.filter(r=>r.conflicts?.length).length,complete:a.relationships.complete,
+      reference:v.context?.status||'not requested',referenceConcerns:v.context?.rows?.filter(c=>c.outside||c.road_overlap||c.road_contact===0).length||0},
+    {voids:v.gaps?.count??null},
+    {area:sample<0?null:a.results[sample].area_m2,recomputed:sample<0?null:checkArea(v.rings[sample]),
+     partial:a.results.some((r,i)=>r.area_m2==null||!v.rings[i])},
+    {below:a.counts.fail,manual:a.counts.needs_review},
+    {missing:v.rings.filter(x=>!x).length}
+  ];
+  for(const [i,[name,task]] of roles.entries()){
+    if(signal.aborted)return;
+    let session,vote='UNAVAILABLE';
+    try{
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(30000)]);
+      session=await model.create({...options,signal:deadline});
+      const answer=await session.prompt('Role: '+name+'. '+task+
+        ' Return only FLAG for a concern, CLEAR for no concern, or UNKNOWN if insufficient evidence. Facts: '+JSON.stringify(facts[i]),
+        {signal:deadline});
+      const token=answer.trim().toUpperCase();
+      if(['FLAG','CLEAR','UNKNOWN'].includes(token))vote=token;
+    }catch{vote='UNAVAILABLE';}
+    finally{session?.destroy?.();}
+    if(signal.aborted)return;
+    onVote(i,vote);
+  }
+}
+
+function bindAgents($,doc,result,checks){
+  const run=$('run-agents'),stop=$('stop-agents'),status=$('agent-status'),list=$('agent-list');
+  let controller;
+  const notes=[];
+  const abort=()=>{
+    controller?.abort();controller=null;
+    run.disabled=false;stop.hidden=true;
+  };
+  stop.onclick=()=>{abort();status.textContent='توقفت المراجعة. النتائج الظاهرة جزئية.';};
+  run.onclick=async()=>{
+    if(controller)return;
+    const current=new AbortController();
+    controller=current;notes.length=0;list.replaceChildren();
+    run.disabled=true;stop.hidden=false;
+    status.textContent='التحقق من توفر النموذج محليًا…';
+    let done=0,different=0;
+    try{
+      await runReviewers(globalThis.LanguageModel,result,current.signal,(i,vote)=>{
+        if(current!==controller)return;
+        const decided=vote==='FLAG'||vote==='CLEAR';
+        const conflict=decided&&((vote==='CLEAR')!==checks[i].ok);
+        if(decided)done++;
+        if(conflict)different++;
+        const note=({FLAG:'يتطلب انتباهًا',CLEAR:'لا ملاحظة ضمن النطاق',UNKNOWN:'دليل غير كافٍ',UNAVAILABLE:'تعذر الحصول على رأي صالح'})[vote]+
+          (conflict?' · يختلف عن الفحص البرمجي، راجع الأدلة':'');
+        const item=doc.createElement('li');
+        item.textContent=checks[i].name+' — '+note;list.append(item);
+        notes.push(['رأي محلي · '+checks[i].name,note]);
+        status.textContent='نُفّذ '+(i+1)+' من 10 · آراء محددة '+done+' · اختلافات '+different;
+      });
+    }catch{if(controller===current)status.textContent='النموذج المحلي غير جاهز في هذا المتصفح. لم تبدأ مراجعة الوكلاء.';}
+    finally{if(controller===current)abort();}
+  };
+  return {notes,dispose(){abort();run.onclick=null;stop.onclick=null;status.textContent='';list.replaceChildren();}};
 }

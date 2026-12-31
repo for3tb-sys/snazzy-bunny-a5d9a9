@@ -414,7 +414,7 @@ test('unknown catalogs do not provide evidence or thresholds',async()=>{
 });
 test('profile selection requires scope and parcel confirmation then renders and clears report',async()=>{
   const {result}=reportCase(),f=fixture(),n=f.nodes;
-  for(const id of 'profile scope-label in-scope parcels basis plot evidence citation confidence checks drawing advice zoom-in zoom-out zoom-reset pdf excel'.split(' ')) n[id]=f.doc.createElement();
+  for(const id of 'run-agents stop-agents agent-list agent-status site-layer road-layer profile scope-label in-scope parcels basis plot evidence citation confidence checks drawing advice zoom-in zoom-out zoom-reset pdf excel'.split(' ')) n[id]=f.doc.createElement();
   f.doc.createElementNS=f.doc.createElement;
   let calls=0;
   bindReview(f.doc,{hostname:'localhost'},async(_,token,data)=>{
@@ -431,4 +431,45 @@ test('profile selection requires scope and parcel confirmation then renders and 
   assert.equal(n.plot.children.length,1);assert.match(n.citation.textContent,/S093-02/);
   f.edit('file');assert.equal(n.plot.children.length,0);assert.equal(n.excel.onclick,null);
   assert.equal(n.parcels.checked,false);
+});
+
+import {runReviewers} from '../smart-plan.mjs';
+test('reference conflict cannot be presented as passing and invalid paths fail closed',async()=>{
+  const {result,data}=reportCase();
+  const send=()=>submitPlan('http://127.0.0.1:8000','test',data,async()=>Response.json(result));
+  data.set('road_layer','roads');
+  await assert.rejects(send());
+  result.review.context={status:'checked',rows:[{outside:null,road_contact:20,road_overlap:0}]};
+  await send();
+  result.review.context.rows[0].road_contact=0;
+  await assert.rejects(send());
+  result.review.context.rows[0].road_contact=10;
+  result.review.auxiliary={partial:false,paths:[[[0,1],[0,2]]]};
+  await send();result.review.auxiliary.paths[0][1][0]='4';await assert.rejects(send());
+});
+test('isolated local sessions, private inputs omitted and invalid votes not counted',async()=>{
+  const {result}=reportCase();result.selected_layer='DO_NOT_SHARE';
+  let created=0,destroyed=0;const votes=[],prompts=[];
+  const model={availability:async()=>'available',create:async()=>{
+    created++;return {destroy(){destroyed++;},prompt:async text=>{prompts.push(text);return created===3?'untrusted':'CLEAR';}};
+  }};
+  await runReviewers(model,result,new AbortController().signal,(i,vote)=>votes.push(vote));
+  assert.equal(created,10);assert.equal(destroyed,10);assert.equal(votes[2],'UNAVAILABLE');
+  assert.ok(!prompts.join('').includes('DO_NOT_SHARE'));
+  assert.equal(result.analysis.results[0].status,'pass');
+});
+test('no automatic model download or stale votes after cancellation',async()=>{
+  const {result}=reportCase(),ctrl=new AbortController();
+  await assert.rejects(runReviewers({availability:async()=>'downloadable'},result,ctrl.signal,()=>{}));
+  let votes=0;
+  await runReviewers({availability:async()=>'available',create:async()=>({prompt:async()=>{ctrl.abort();return 'CLEAR';}})},
+    result,ctrl.signal,()=>votes++);
+  assert.equal(votes,0);
+});
+import {reviewState} from '../smart-plan.mjs';
+test('missing data, conflict, failed review and measured outcomes remain distinct',()=>{
+  const review=reason=>reviewState({status:'needs_review',reason});
+  assert.deepEqual(['Unknown drawing unit','Parcel boundary conflict','Spatial check incomplete'].map(review),
+    ['missing','verify','incomplete']);
+  for(const status of ['pass','fail'])assert.equal(reviewState({status}),status);
 });

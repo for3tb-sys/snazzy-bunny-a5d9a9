@@ -66,3 +66,9 @@
 #catalog-items details{border-block-start:1px solid #cfdee4;padding:.5rem 0}
 #catalog-items p{overflow-wrap:anywhere}
 @media print{#catalog{display:none!important}}
+#plot polyline{fill:none;stroke:#586473;stroke-dasharray:4 3;stroke-width:1.6;pointer-events:none;vector-effect:non-scaling-stroke}
+.cad-table [data-review-state=verify]{border-inline-start:4px solid #dc7921}
+.cad-table [data-review-state=missing]{border-inline-start:4px solid #e6bb21}
+.cad-table [data-review-state=incomplete]{border-inline-start:4px solid #26354a}
+#agents{margin:1rem 0}
+#agent-list{padding-inline-start:1.5rem}

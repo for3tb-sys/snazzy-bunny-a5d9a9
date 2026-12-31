@@ -6,6 +6,7 @@ export function apiOrigin(location) {
 }
 export function buildPayload(file, layer, units, minimum, reference) {
   if (!file || !/\.(dxf|dwg)$/i.test(file.name)) throw new Error('اختر ملف DWG أو DXF');
+  if (file.size===0) throw new Error('الملف فارغ');
   if (file.size > 25 * 1024 * 1024) throw new Error('الملف يتجاوز 25 MiB');
   if (!layer.trim() || layer.trim().length > 255 || !reference.trim() || reference.trim().length > 500)
     throw new Error('أدخل الطبقة ومرجع الاشتراط');
@@ -58,6 +59,29 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   if (!states.every(state=>counted[state]===a.counts[state])) invalid();
   return result;
 }
+export function formatArea(value, minimum) {
+  if (value==null) return '—';
+  const rounded=value.toFixed(2);
+  if (minimum!=null && (value<minimum)!==(Number(rounded)<minimum)) return String(value);
+  return value>0 && rounded==='0.00' ? '< 0.01' : rounded;
+}
+
+export function reviewLabel(reason) {
+  switch (reason) {
+    case 'Duplicate parcel boundary': return 'يحتاج مراجعة — حدود قطعة مكررة';
+    case 'Repeated parcel vertex': return 'يحتاج مراجعة — رأس مكرر في حدود القطعة';
+    case 'Invalid polygon topology': return 'يحتاج مراجعة — مضلع غير صالح';
+    case 'Invalid or oversized closed ring': return 'يحتاج مراجعة — تحقق من الإغلاق وعدد الرؤوس';
+    default: return 'يحتاج مراجعة';
+  }
+}
+
+export function completionText(skipped, review) {
+  if (skipped>0) return 'فحص جزئي — استُبعدت خطوط متعددة من طبقة القطع. راجع الأعداد قبل استخدام النتائج.';
+  if (review>0) return 'توجد قطع تحتاج إلى مراجعة قبل استخدام النتائج.';
+  return 'اكتمل الفحص الأولي للمضلعات المدعومة.';
+}
+
 if (typeof document!=='undefined') {
   const $=id=>document.getElementById(id), form=$('cad-form');
   const labels={pass:'مطابق للحد المدخل',fail:'أقل من الحد المدخل',needs_review:'يحتاج مراجعة'};
@@ -71,11 +95,13 @@ if (typeof document!=='undefined') {
       $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review;
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
-        for(const val of [row.feature_index+1,row.area_m2==null?'—':Number(row.area_m2).toFixed(2),labels[row.status]||'غير محدد',row.deficit_m2==null?'—':Number(row.deficit_m2).toFixed(2)]){
-          const td=document.createElement('td');td.textContent=String(val);tr.append(td);}
+        for(const val of [row.feature_index+1,formatArea(row.area_m2,a.min_area_m2),
+          row.status==='needs_review'?reviewLabel(row.reason):labels[row.status],formatArea(row.deficit_m2)]){
+          const td=document.createElement('td');td.dir='auto';if(String(val).startsWith('<'))td.dir='ltr';td.textContent=String(val);tr.append(td);}
         $('rows').append(tr);}
-      $('results').hidden=false;$('status').textContent='اكتمل الفحص الأولي.';
+      $('results').hidden=false;$('status').textContent=completionText(result.skipped_polylines,a.counts.needs_review);
     } catch(error){$('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
     finally{button.disabled=false;$('access').value='';}
   });
 }
+

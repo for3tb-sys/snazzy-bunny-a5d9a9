@@ -51,3 +51,27 @@ test('rejects inconsistent deficits including review-only rows',async()=>{
   await assert.rejects(screen({deficit_m2:1}),/استجابة غير متوقعة/);
   await assert.rejects(screen({area_m2:null,status:'needs_review',deficit_m2:0}),/استجابة غير متوقعة/);
 });
+
+
+test('empty files rejected before upload',()=>{
+  assert.throws(()=>buildPayload(new File([], 'empty.dwg'),'PARCEL',1,400,'test'),/فارغ/);
+});
+test('tiny shortfalls stay visible',async()=>{
+  const {formatArea}=await import('../smart-plan.mjs');
+  assert.equal(formatArea(0.001),'< 0.01');
+  assert.equal(formatArea(0),'0.00');
+  assert.equal(formatArea(null),'—');
+  assert.equal(formatArea(399.999,400),'399.999');
+});
+test('review rows show a safe explanation',async()=>{
+  const {reviewLabel}=await import('../smart-plan.mjs');
+  assert.match(reviewLabel('Duplicate parcel boundary'),/مكرر/);
+  assert.match(reviewLabel('Repeated parcel vertex'),/رأس/);
+  assert.equal(reviewLabel('unknown'),'يحتاج مراجعة');
+});
+test('partial coverage is explicit',async()=>{
+  const {completionText}=await import('../smart-plan.mjs');
+  assert.match(completionText(1,0),/جزئي/);
+  assert.match(completionText(0,1),/مراجعة/);
+  assert.match(completionText(0,0),/اكتمل/);
+});

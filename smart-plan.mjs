@@ -23,7 +23,24 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   const res=await fetcher(origin+'/smart-plan/import-cad',{method:'POST',headers:{Authorization:'Bearer '+token.trim()},body,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(150000)});
   if (!res.ok) throw new Error(({401:'رمز الدخول غير صحيح',413:'الملف كبير جدًا',415:'صيغة الملف غير مدعومة',422:'تعذر قراءة الملف أو الطبقة أو المدخلات',503:'الخادم غير جاهز أو المحول غير مفعّل'})[res.status] || 'تعذر إتمام التحليل ('+res.status+')');
   const result=await res.json();
-  if (!result.analysis || !Array.isArray(result.analysis.results) || !result.analysis.counts) throw new Error('استجابة غير متوقعة من الخادم');
+  const a=result?.analysis;
+  const states=['pass','fail','needs_review'];
+  const validNumber=n=>typeof n==='number' && Number.isFinite(n) && n>=0;
+  const validCount=n=>Number.isSafeInteger(n) && n>=0;
+  const invalid=()=>{throw new Error('استجابة غير متوقعة من الخادم');};
+  if (!a || !Array.isArray(a.results) || !a.results.length || a.results.length>2000 ||
+      !a.counts || !validCount(result.skipped_polylines) ||
+      typeof result.selected_layer!=='string' || !result.selected_layer.trim() ||
+      !states.every(state=>validCount(a.counts[state]))) invalid();
+  const counted={pass:0,fail:0,needs_review:0};
+  for (const [index,row] of a.results.entries()) {
+    if (!row || row.feature_index!==index || !states.includes(row.status)) invalid();
+    if (row.status==='needs_review') {
+      if (row.area_m2!==null || (row.deficit_m2!=null && !validNumber(row.deficit_m2))) invalid();
+    } else if (!validNumber(row.area_m2) || row.area_m2===0 || !validNumber(row.deficit_m2)) invalid();
+    counted[row.status]++;
+  }
+  if (!states.every(state=>counted[state]===a.counts[state])) invalid();
   return result;
 }
 if (typeof document!=='undefined') {

@@ -19,6 +19,11 @@
 <div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
 <button type="button" id="cancel" class="btn" hidden>إيقاف الانتظار</button>
 <button type="button" id="clear" class="btn">مسح البيانات والنتائج</button></div>
-</form><p role="status" id="status" aria-live="polite"></p></section>
+</form><p role="status" id="status" aria-live="polite"></p>
+<div id="layer-panel" hidden>
+<h3 id="layer-title">طبقات أخرى في الرسم</h3>
+<p>اختر اسمًا لتعبئة حقل الطبقة فقط. تحقّق من أنها تمثل حدود القطع قبل إعادة الرفع.</p>
+<div id="layer-choices" role="group" aria-labelledby="layer-title"></div>
+</div></section>
 <section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div><div class="cad-table"><table><thead><tr><th>القطعة</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main><script type="module" src="smart-plan.mjs"></script></body></html>

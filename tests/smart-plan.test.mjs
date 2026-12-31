@@ -181,10 +181,10 @@ test('shows ambiguity and dangles instead of counting empty faces',async()=>{
 });
 
 function fixture(){
-  const ids=['cad-form','file','access','run','confirmed','layer','unit','min','reference','results','summary','scope','rows','status','cancel','clear'];
+  const ids=['cad-form','file','access','run','confirmed','layer','unit','min','reference','results','summary','scope','rows','status','cancel','clear','layer-panel','layer-choices'];
   const node=()=>({listeners:{},dataset:{},value:'',textContent:'',children:[],hidden:false,disabled:false,
     addEventListener(k,f){this.listeners[k]=f;},replaceChildren(){this.children=[];},append(v){this.children.push(v);},
-    setAttribute(k,v){this[k]=v;},reset(){this.wasReset=true;}});
+    setAttribute(k,v){this[k]=v;},focus(){this.focused=true;},reset(){this.wasReset=true;}});
   const nodes=Object.fromEntries(ids.map(id=>[id,node()]));
   const form=nodes['cad-form'];
   nodes.file.files=[sample];nodes.access.value='private';nodes.confirmed.checked=true;
@@ -249,4 +249,52 @@ test('invalid JSON reported safely',async()=>{
 test('rate limiting gives manual retry guidance',async()=>{
   await assert.rejects(submitPlan('http://127.0.0.1:8000','test-only',buildPayload(sample,'PARCEL',1,400,'test'),
     async()=>new Response('',{status:429})),/انتظر/);
+});
+
+async function layerForm(layers) {
+  const f=fixture();
+  const {bindReview}=await import('../smart-plan.mjs');
+  let requests=0;
+  bindReview(f.doc,{hostname:'localhost'},()=>{
+    requests++;
+    return rejectCad({code:'no_supported_boundaries',layers});
+  });
+  await f.submit();
+  return {...f,requests:()=>requests,buttons:f.nodes['layer-choices'].children};
+}
+test('offers distinct alternate names exactly as drawn, excluding controls and the current layer',async()=>{
+  const f=await layerForm(['PARCEL','Plots','Plots','plots',' bad','a\u202eb',null,'حدود القطع']);
+  assert.deepEqual(f.buttons.map(b=>b.textContent),['Plots','plots','حدود القطع']);
+  assert.equal(f.nodes['layer-panel'].hidden,false);
+});
+test('layer selection never resubmits or reuses confirmation',async()=>{
+  const f=await layerForm(['Plots']);
+  assert.equal(f.buttons[0].type,'button');
+  f.buttons[0].listeners.click();
+  assert.equal(f.nodes.layer.value,'Plots');
+  assert.equal(f.nodes.layer.focused,true);
+  assert.equal(f.nodes.confirmed.checked,false);
+  assert.equal(f.nodes.access.value,'');
+  assert.equal(f.nodes['layer-panel'].hidden,true);
+  assert.equal(f.requests(),1);
+});
+test('site warning is separate from exact field value',async()=>{
+  const f=await layerForm(['حدود__الموقع']);
+  assert.match(f.buttons[0].textContent,/قياس الموقع فقط/);
+  f.buttons[0].listeners.click();
+  assert.equal(f.nodes.layer.value,'حدود__الموقع');
+  assert.match(f.nodes.status.textContent,/للقياس فقط/);
+});
+test('file change and reset remove previous layer names',async()=>{
+  for(const action of ['edit','reset']){
+    const f=await layerForm(['old']);
+    if(action==='edit') f.edit('file'); else f.nodes.clear.listeners.click();
+    assert.equal(f.nodes['layer-panel'].hidden,true);
+    assert.equal(f.nodes['layer-choices'].children.length,0);
+    assert.doesNotMatch(f.nodes.status.textContent,/old/);
+  }
+});
+test('no empty chooser and at most 30 options',async()=>{
+  assert.equal((await layerForm(['PARCEL',''])).nodes['layer-panel'].hidden,true);
+  assert.equal((await layerForm(Array.from({length:35},(_,i)=>String(i)))).buttons.length,30);
 });

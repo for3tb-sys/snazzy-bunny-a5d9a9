@@ -21,3 +21,7 @@
 .cad-actions #cancel{color:#86291b;border-color:#dbaea8}
 .cad-shell #scope,.cad-shell #status{overflow-wrap:anywhere;line-height:1.85}
 .cad-shell :focus-visible{outline:3px solid #137975;outline-offset:3px}
+#layer-panel{padding:1rem;background:#f1f6f8;border-radius:12px}
+#layer-choices{display:flex;gap:.6rem;flex-wrap:wrap}
+#layer-choices button{font:inherit;color:#13384b;background:white;border:1px solid #658597;border-radius:8px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;padding:.65rem 1rem;min-height:44px}
+#layer-choices button:hover,#layer-choices button:focus-visible{background:#13384b;color:white}

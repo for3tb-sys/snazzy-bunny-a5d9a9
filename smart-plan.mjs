@@ -21,6 +21,14 @@ export function buildPayload(file, layer, units, minimum, reference) {
   body.set('file',file);body.set('parcel_layer',layer.trim());body.set('meters_per_unit',String(Number(units)));
   body.set('min_area_m2',String(Number(minimum)));body.set('rule_reference',reference.trim());return body;
 }
+class LayerChoiceError extends Error {
+  constructor(summary,layers) {
+    super(summary+(layers.length?' طبقات أخرى للفحص — '+layers.join('، '):''));
+    this.summary=summary;
+    this.layers=layers;
+  }
+}
+
 export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (!token.trim()) throw new Error('رمز الدخول مطلوب');
   if (!['https://planning-ai-backend.onrender.com','http://127.0.0.1:8000'].includes(origin))
@@ -35,13 +43,13 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
     if (d?.code==='non_plan_layer')
       throw new Error('يشير الاسم إلى طبقة الجدول أو مفتاح الرسم. اختر طبقة حدود القطع.');
     if (d?.code==='no_supported_boundaries' && Array.isArray(d.layers)) {
-      const layers=d.layers.slice(0,30).filter(n=>typeof n==='string' && n.length<=255 && n.trim() &&
-        !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(n));
+      const layers=[...new Set(d.layers.slice(0,30).filter(n=>typeof n==='string' && n.length<=255 &&
+        n && n.trim()===n && n!==body.get('parcel_layer') &&
+        !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(n)))];
       const diagnostic=geometrySummary(d.geometry_review);
-      if(diagnostic) throw new Error('لا توجد قطع قابلة للحكم في الطبقة المختارة. '+diagnostic+(layers.length?' | طبقات أخرى للفحص — '+layers.join('، '):''));
-      throw new Error(layers.length
-        ? 'لم نجد حدودًا مدعومة في الطبقة المختارة. تحقّق من أسماء الطبقات التالية قبل اختيار إحداها، فقد تشمل حدود الموقع. '+layers.join('، ')
-        : 'لم نجد مضلعات مغلقة مستقيمة مدعومة. تحقّق من طبقة الرسم ونوع العناصر.');
+      const message=diagnostic ? 'لا توجد قطع قابلة للحكم في الطبقة المختارة. '+diagnostic
+        : 'لم نجد مضلعات مغلقة مستقيمة مدعومة. تحقّق من طبقة الرسم ونوع العناصر.';
+      throw new LayerChoiceError(message,layers);
     }
   }
   if (res.status===504) throw new Error('انتهت مهلة تحويل الرسم. جرّب تصدير الطبقة المطلوبة بصيغة DXF.');
@@ -90,9 +98,12 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   geometrySummary(result.geometry_review);
   return result;
 }
+function siteLayer(name) {
+  const layer=name.toLowerCase().replace(/[\s_-]+/gu,'');
+  return /site(?:boundary|poundary|bndy)|حدودالموقع/u.test(layer);
+}
 function isSiteReview(result) {
-  const layer=result.selected_layer.toLowerCase().replace(/[\s_-]+/gu,'');
-  return /site(?:boundary|poundary|bndy)|حدودالموقع/u.test(layer) ||
+  return siteLayer(result.selected_layer) ||
     result.analysis.scope==='Possible site boundary; measurement only' ||
     result.analysis.results.some(row=>row.reason==='Site boundary only');
 }
@@ -130,7 +141,28 @@ export function bindReview(document,location,send=submitPlan) {
     $('cancel').hidden=!on;
     form.setAttribute('aria-busy',String(on));
   }
+  const choices=$('layer-choices');
+  function showChoices(error){
+    for(const name of error.layers){
+      const button=document.createElement('button');
+      button.type='button';
+      button.dir='auto';
+      button.textContent=name+(siteLayer(name)?' — قياس الموقع فقط':'');
+      button.addEventListener('click',()=>{
+        $('layer').value=name;
+        $('confirmed').checked=false;
+        cancel(siteLayer(name)?'حدود موقع محتملة. الفحص للقياس فقط. راجع الطبقة وأكّد المدخلات.'
+          :'تم اختيار الطبقة. راجع الوحدة والمرجع وأكّد المدخلات قبل إعادة الرفع.');
+        $('layer').focus();
+      });
+      choices.append(button);
+    }
+    $('layer-panel').hidden=!error.layers.length;
+    $('status').textContent=error.summary;
+  }
   function discard(){
+    choices.replaceChildren();
+    $('layer-panel').hidden=true;
     $('results').hidden=true;
     $('scope').textContent='';
     $('summary').textContent='';
@@ -146,7 +178,7 @@ export function bindReview(document,location,send=submitPlan) {
   form.addEventListener('input',event=>{
     if(event.target===$('access')) return;
     if(event.target!==$('confirmed')) $('confirmed').checked=false;
-    if(active || !$('results').hidden) cancel('تغيّرت بيانات الفحص. راجع المدخلات وأعد الفحص.');
+    if(active || !$('results').hidden || !$('layer-panel').hidden) cancel('تغيّرت بيانات الفحص. راجع المدخلات وأعد الفحص.');
   });
   $('cancel').addEventListener('click',()=>cancel('توقف انتظار النتيجة. قد يستمر الخادم في معالجة ملف وصل إليه.'));
   $('clear').addEventListener('click',()=>{
@@ -185,7 +217,11 @@ export function bindReview(document,location,send=submitPlan) {
       $('results').hidden=false;$('status').textContent=isSiteReview(result)
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
         : diagnostic?'فحص جزئي. راجع تفاصيل العناصر خارج فحص المساحة.':completionText(result.skipped_polylines,a.counts.needs_review);
-    } catch(error){if(active!==controller) return; $('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
+    } catch(error){
+      if(active!==controller) return;
+      if(error instanceof LayerChoiceError) showChoices(error);
+      else $('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;
+    }
     finally{if(active===controller){active=null;busy(false);}}
   });
 }

@@ -14,3 +14,10 @@
 .cad-table table{width:100%;border-collapse:collapse}.cad-table th,.cad-table td{padding:.8rem;border-bottom:1px solid #dbe4eb;text-align:right}
 .cad-table th{background:#eaf0f5}.cad-table [data-status=pass]{color:#006c50}.cad-table [data-status=fail]{color:#9f2437}
 @media(max-width:600px){.cad-grid{grid-template-columns:1fr}.cad-card,.cad-intro{padding:1rem}}
+
+.cad-actions{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}
+.cad-actions [hidden],.cad-shell [hidden]{display:none!important}
+.cad-actions button[type=button]{color:#18364a;background:#f5f8fa;border:1px solid #bdc9d4}
+.cad-actions #cancel{color:#86291b;border-color:#dbaea8}
+.cad-shell #scope,.cad-shell #status{overflow-wrap:anywhere;line-height:1.85}
+.cad-shell :focus-visible{outline:3px solid #137975;outline-offset:3px}

@@ -6,7 +6,7 @@
 </head><body><main class="cad-shell">
 <header><a href="index.html">مسار APC</a><span class="cad-pill">فحص أولي | CAD</span></header>
 <section class="cad-intro"><h1>فحص مساحات قطع الأراضي</h1>
-<p>ارفع مخطط DWG أو DXF تجريبيًا وحدد طبقة القطع ووحدة الرسم والاشتراط المراد اختباره. هذه الأداة تفحص المساحة فقط؛ لا تمثل اعتمادًا عمرانيًا أو تحليلًا شاملاً.</p></section>
+<p>ارفع مخطط DWG أو DXF تجريبيًا وحدد طبقة القطع ووحدة الرسم والاشتراط المراد اختباره. يفحص مسار المساحة والعلاقات بين المضلعات المدعومة. الأشكال المستنتجة من الخطوط المنفصلة للمراجعة فقط. لا تُعدّ النتائج اعتمادًا عمرانيًا.</p></section>
 <section class="cad-card"><h2>بيانات الفحص</h2><p>لا ترفع مخططات سرية أو بيانات شخصية قبل اعتماد ضوابط الاستضافة وحماية البيانات. الاختبار لا يستدعي الذكاء الاصطناعي المدفوع.</p>
 <form id="cad-form" autocomplete="off">
 <label for="access">رمز الدخول الخاص بالمنصة</label><input id="access" type="password" required autocomplete="off" placeholder="يُضبط لدى مسؤول المنصة">
@@ -16,7 +16,9 @@
 <div><label for="min">أقل مساحة (م²)</label><input id="min" type="number" step="any" min="0.000000001" max="1000000000" value="400" required></div>
 <div><label for="reference">مرجع الاشتراط</label><input id="reference" maxlength="500" required placeholder="مثال: اشتراط افتراضي للاختبار"></div></div>
 <label class="cad-confirm"><input id="confirmed" type="checkbox" required> أؤكد الوحدات والطبقة ومرجع الاشتراط، وأن الملف مسموح باستخدامه.</label>
-<button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
+<div class="cad-actions"><button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
+<button type="button" id="cancel" class="btn" hidden>إيقاف الانتظار</button>
+<button type="button" id="clear" class="btn">مسح البيانات والنتائج</button></div>
 </form><p role="status" id="status" aria-live="polite"></p></section>
 <section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div><div class="cad-table"><table><thead><tr><th>القطعة</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main><script type="module" src="smart-plan.mjs"></script></body></html>

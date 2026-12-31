@@ -10,18 +10,23 @@ export function buildPayload(file, layer, units, minimum, reference) {
   if (file.size > 25 * 1024 * 1024) throw new Error('الملف يتجاوز 25 MiB');
   if (!layer.trim() || layer.trim().length > 255 || !reference.trim() || reference.trim().length > 500)
     throw new Error('أدخل الطبقة ومرجع الاشتراط');
-  if (!Number.isFinite(Number(units)) || Number(units)<=0 || Number(units)>1000 ||
+  const unsafe=/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u;
+  if(unsafe.test(layer)||unsafe.test(reference)||unsafe.test(file.name))
+    throw new Error('احذف محارف التحكم من اسم الملف والطبقة والمرجع');
+  const decimal=v=>['number','string'].includes(typeof v)&&/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(String(v).trim())&&Number(v)>=1e-9;
+  if (!decimal(units)||!decimal(minimum)||!Number.isFinite(Number(units)) || Number(units)<=0 || Number(units)>1000 ||
       !Number.isFinite(Number(minimum)) || Number(minimum)<=0 || Number(minimum)>1e9)
     throw new Error('تحقق من الوحدات والمساحة');
   const body = new FormData();
-  body.set('file',file);body.set('parcel_layer',layer.trim());body.set('meters_per_unit',String(units));
-  body.set('min_area_m2',String(minimum));body.set('rule_reference',reference.trim());return body;
+  body.set('file',file);body.set('parcel_layer',layer.trim());body.set('meters_per_unit',String(Number(units)));
+  body.set('min_area_m2',String(Number(minimum)));body.set('rule_reference',reference.trim());return body;
 }
-export async function submitPlan(origin, token, body, fetcher=fetch) {
+export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (!token.trim()) throw new Error('رمز الدخول مطلوب');
   if (!['https://planning-ai-backend.onrender.com','http://127.0.0.1:8000'].includes(origin))
     throw new Error('عنوان الخادم غير معتمد');
-  const res=await fetcher(origin+'/smart-plan/import-cad',{method:'POST',headers:{Authorization:'Bearer '+token.trim()},body,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(150000)});
+  const res=await fetcher(origin+'/smart-plan/import-cad',{method:'POST',headers:{Authorization:'Bearer '+token.trim()},body,credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(150000)]):AbortSignal.timeout(150000)});
+  if (res.status===429) throw new Error('طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة يدويًا.');
   if (res.status===422) {
     const d=(await res.json().catch(()=>null))?.detail;
     if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
@@ -41,7 +46,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   }
   if (res.status===504) throw new Error('انتهت مهلة تحويل الرسم. جرّب تصدير الطبقة المطلوبة بصيغة DXF.');
   if (!res.ok) throw new Error(({401:'رمز الدخول غير صحيح',413:'الملف كبير جدًا',415:'صيغة الملف غير مدعومة',422:'تعذر قراءة الملف أو الطبقة أو المدخلات',503:'الخادم غير جاهز أو المحول غير مفعّل'})[res.status] || 'تعذر إتمام التحليل ('+res.status+')');
-  const result=await res.json();
+  const result=await res.json().catch(()=>null);
   const a=result?.analysis;
   const states=['pass','fail','needs_review'];
   const validNumber=n=>typeof n==='number' && Number.isFinite(n) && n>=0;
@@ -106,17 +111,59 @@ export function completionText(skipped, review) {
   return 'اكتمل الفحص الأولي للمضلعات المدعومة.';
 }
 
-if (typeof document!=='undefined') {
+export function bindReview(document,location,send=submitPlan) {
   const $=id=>document.getElementById(id), form=$('cad-form');
   const labels={pass:'مطابق للحد المدخل',fail:'أقل من الحد المدخل',needs_review:'يحتاج مراجعة'};
+  let active=null;
+  function busy(on){
+    $('run').disabled=on;
+    $('cancel').hidden=!on;
+    form.setAttribute('aria-busy',String(on));
+  }
+  function discard(){
+    $('results').hidden=true;
+    $('scope').textContent='';
+    $('summary').textContent='';
+    $('rows').replaceChildren();
+  }
+  function cancel(message){
+    active?.abort();
+    active=null;
+    busy(false);
+    discard();
+    $('status').textContent=message;
+  }
+  form.addEventListener('input',event=>{
+    if(event.target===$('access')) return;
+    if(event.target!==$('confirmed')) $('confirmed').checked=false;
+    if(active || !$('results').hidden) cancel('تغيّرت بيانات الفحص. راجع المدخلات وأعد الفحص.');
+  });
+  $('cancel').addEventListener('click',()=>cancel('توقف انتظار النتيجة. قد يستمر الخادم في معالجة ملف وصل إليه.'));
+  $('clear').addEventListener('click',()=>{
+    cancel('مُسحت المدخلات والنتائج من هذه الصفحة.');
+    form.reset();
+    $('access').value='';
+    $('file').value='';
+    $('confirmed').checked=false;
+  });
   form.addEventListener('submit',async event=>{
-    event.preventDefault(); const button=$('run');button.disabled=true;$('results').hidden=true;
+    event.preventDefault();
+    if(active) return;
+    if(!$('confirmed').checked){$('status').textContent='أكّد بيانات الفحص قبل رفع المخطط.';return;}
+    const controller=new AbortController();
+    active=controller;
+    busy(true);
+    discard();
     $('status').textContent='جارٍ الرفع والفحص؛ قد يحتاج الخادم المجاني وقتًا للاستيقاظ.';
     try {
       const body=buildPayload($('file').files[0],$('layer').value,$('unit').value,$('min').value,$('reference').value);
-      const result=await submitPlan(apiOrigin(window.location),$('access').value,body);
+      const token=$('access').value;
+      $('access').value='';
+      const result=await send(apiOrigin(location),token,body,fetch,controller.signal);
+      if(active!==controller) return;
       const a=result.analysis, diagnostic=geometrySummary(result.geometry_review);
-      $('scope').textContent='فحص أولي للمضلعات المستقيمة المغلقة على الطبقة '+result.selected_layer+' وفق الوحدات المدخلة.'+
+      $('scope').textContent='الملف '+body.get('file').name+' | الطبقة '+result.selected_layer+
+        ' | المقياس '+body.get('meters_per_unit')+' متر لكل وحدة | الحد '+a.min_area_m2+' م² | المرجع '+a.rule_reference+' — '+
         (diagnostic?' '+diagnostic:' عدد الخطوط المركبة المستبعدة '+result.skipped_polylines);
       $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
       $('rows').replaceChildren();
@@ -128,11 +175,13 @@ if (typeof document!=='undefined') {
       $('results').hidden=false;$('status').textContent=a.results.some(r=>r.reason==='Site boundary only')
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
         : diagnostic?'فحص جزئي. راجع تفاصيل العناصر خارج فحص المساحة.':completionText(result.skipped_polylines,a.counts.needs_review);
-    } catch(error){$('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
-    finally{button.disabled=false;$('access').value='';}
+    } catch(error){if(active!==controller) return; $('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
+    finally{if(active===controller){active=null;busy(false);}}
   });
 }
 
+
+if(typeof document!=='undefined') bindReview(document,window.location);
 
 function validateSpatial(a,invalid) {
   const r=a.relationships;

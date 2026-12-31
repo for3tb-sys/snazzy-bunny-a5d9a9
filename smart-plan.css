@@ -1,0 +1,16 @@
+.cad-shell{width:min(960px,94%);margin:2rem auto 4rem;color:#182f49}
+.cad-shell header{display:flex;align-items:center;justify-content:space-between;margin-bottom:2rem;font-weight:700}
+.cad-intro{padding:2rem;background:#132a40;color:white;border-radius:14px;margin-bottom:1.25rem}
+.cad-intro h1{font-size:clamp(1.65rem,3vw,2.7rem);margin:0 0 .5rem}
+.cad-pill{background:#e3edf1;padding:.4rem .8rem;border-radius:20px;font-size:.9rem}
+.cad-card{background:#fff;padding:1.5rem;border:1px solid #d8e0e7;border-radius:14px;margin-bottom:1.25rem;box-shadow:0 5px 20px #122b4010}
+.cad-card h2{margin-bottom:.75rem}.cad-card p{margin-bottom:1rem;line-height:1.8}
+.cad-card form{display:grid;gap:.65rem}.cad-card label{font-weight:700;display:block}
+.cad-card input:not([type=checkbox]){width:100%;padding:.7rem;border:1px solid #bdc9d4;border-radius:8px;background:white;color:#182f49}
+.cad-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.cad-card .cad-confirm{display:flex;gap:.5rem;align-items:center;font-size:.95rem}
+.cad-card button{justify-self:start}.cad-card button:disabled{opacity:.6}
+.cad-summary{font-weight:700;margin:1rem 0}.cad-table{overflow:auto}
+.cad-table table{width:100%;border-collapse:collapse}.cad-table th,.cad-table td{padding:.8rem;border-bottom:1px solid #dbe4eb;text-align:right}
+.cad-table th{background:#eaf0f5}.cad-table [data-status=pass]{color:#006c50}.cad-table [data-status=fail]{color:#9f2437}
+@media(max-width:600px){.cad-grid{grid-template-columns:1fr}.cad-card,.cad-intro{padding:1rem}}

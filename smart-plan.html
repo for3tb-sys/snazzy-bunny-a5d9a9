@@ -1,0 +1,22 @@
+<!doctype html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مسار APC | فحص المخططات</title>
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="smart-plan.css">
+</head><body><main class="cad-shell">
+<header><a href="index.html">مسار APC</a><span class="cad-pill">فحص أولي | CAD</span></header>
+<section class="cad-intro"><h1>فحص مساحات قطع الأراضي</h1>
+<p>ارفع مخطط DWG أو DXF تجريبيًا وحدد طبقة القطع ووحدة الرسم والاشتراط المراد اختباره. هذه الأداة تفحص المساحة فقط؛ لا تمثل اعتمادًا عمرانيًا أو تحليلًا شاملاً.</p></section>
+<section class="cad-card"><h2>بيانات الفحص</h2><p>لا ترفع مخططات سرية أو بيانات شخصية قبل اعتماد ضوابط الاستضافة وحماية البيانات. الاختبار لا يستدعي الذكاء الاصطناعي المدفوع.</p>
+<form id="cad-form" autocomplete="off">
+<label for="access">رمز الدخول الخاص بالمنصة</label><input id="access" type="password" required autocomplete="off" placeholder="يُضبط لدى مسؤول المنصة">
+<label for="file">ملف CAD (حتى 25 MiB)</label><input id="file" type="file" accept=".dwg,.dxf" required>
+<div class="cad-grid"><div><label for="layer">اسم طبقة القطع (حساس لحالة الأحرف)</label><input id="layer" value="PARCEL" required maxlength="255"></div>
+<div><label for="unit">عدد الأمتار لكل وحدة رسم</label><input id="unit" type="number" step="any" min="0.000000001" max="1000" value="1" required></div>
+<div><label for="min">أقل مساحة (م²)</label><input id="min" type="number" step="any" min="0.000000001" max="1000000000" value="400" required></div>
+<div><label for="reference">مرجع الاشتراط</label><input id="reference" maxlength="500" required placeholder="مثال: اشتراط افتراضي للاختبار"></div></div>
+<label class="cad-confirm"><input id="confirmed" type="checkbox" required> أؤكد الوحدات والطبقة ومرجع الاشتراط، وأن الملف مسموح باستخدامه.</label>
+<button type="submit" id="run" class="btn btn-primary">رفع الملف وتحليل المساحات</button>
+</form><p role="status" id="status" aria-live="polite"></p></section>
+<section id="results" class="cad-card" hidden><h2>نتائج الفحص الأولي</h2><p id="scope"></p><div id="summary" class="cad-summary"></div><div class="cad-table"><table><thead><tr><th>القطعة</th><th>المساحة (م²)</th><th>النتيجة</th><th>النقص (م²)</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+</main><script type="module" src="smart-plan.mjs"></script></body></html>

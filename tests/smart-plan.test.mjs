@@ -477,16 +477,17 @@ test('missing data, conflict, failed review and measured outcomes remain distinc
 import {checkMatrix,parcelRules,ruleSummary} from '../smart-plan.mjs';
 function matrixCase(){
   const {result,data}=reportCase(),v=result.review;
-  data.set('rule_matrix','1');
+  data.set('rule_matrix','2');
   const rules=Object.fromEntries(Object.entries(parcelRules).filter(([,r])=>['common',v.rule.id].includes(r.profile)));
   const row=Object.entries(rules).map(([id,r])=>{
+    if(r.key.startsWith('inner_')||r.key==='rear_sides')return {id,state:'excluded',value:null,reason:r.key==='rear_sides'?'regular':'sides'};
     if(r.key==='rectangle')return {id,state:'pass',value:true};
     if(r.key==='plot_area')return {id,state:'pass',value:400};
     if(r.key.startsWith('angle_'))return {id,state:'excluded',value:null,reason:'regular'};
     return {id,state:'missing',value:null};
   });
-  v.checks={rules,profile:v.rule.id,version:1,roads_complete:false,rows:[row],
-    summary:{counts:{pass:2,fail:0,verify:0,incomplete:0,excluded:2,missing:8},applicable:10,decided:2,coverage:20,compliance:100}};
+  v.checks={rules,profile:v.rule.id,version:2,roads_complete:false,rows:[row],
+    summary:{counts:{pass:2,fail:0,verify:0,incomplete:0,excluded:5,missing:8},applicable:10,decided:2,coverage:20,compliance:100}};
   return {result,data};
 }
 test('rule matrix separates completeness from compliance, and excludes regular angle checks',async()=>{
@@ -552,4 +553,23 @@ test('rejects malformed CAD references and references on geometry',()=>{
     result.review.checks.rows[0].find(x=>x.id===code).handles=h;
     assert.throws(()=>checkMatrix(result,data,()=>{throw Error('invalid');}));
   }
+});
+
+test('v2 rejects a downgrade or an inner rectangle finding on a square',()=>{
+  const {result,data}=matrixCase(),m=result.review.checks;
+  const validate=()=>checkMatrix(result,data,()=>{throw Error('matrix');});
+  m.version=1;assert.throws(validate);m.version=2;
+  Object.assign(m.rows[0].find(x=>x.id==='RYD-0942'),{state:'pass',value:true,reason:null,handles:['AA']});
+  Object.assign(m.summary,{applicable:11,decided:3,coverage:27.27});
+  Object.assign(m.summary.counts,{pass:3,excluded:4});
+  assert.throws(validate);
+});
+
+test('v1 keeps the prior rule set and totals',()=>{
+  const {result,data}=matrixCase(),m=result.review.checks;
+  data.set('rule_matrix','1');m.version=1;
+  for(const id of ['RYD-0941','RYD-0942','RYD-0943'])delete m.rules[id];
+  m.rows[0]=m.rows[0].filter(x=>m.rules[x.id]);
+  m.summary.counts.excluded=2;
+  checkMatrix(result,data,()=>{throw Error('v1');});
 });

@@ -779,7 +779,7 @@ function setupReport(doc,$){
     if(site)body.set('site_layer',site);
     if(road)body.set('road_layer',road);
     if(road&&$('roads-complete')?.checked)body.set('roads_complete','true');
-    body.set('rule_matrix','1');
+    body.set('rule_matrix','2');
     body.set('review_v2','true');body.set('profile',code);
     body.set('scope_confirmed',String($('in-scope').checked));
     body.set('parcel_confirmed',String($('parcels').checked));
@@ -964,6 +964,9 @@ function bindCatalog(doc){
 }
 export const parcelRules={
   "RYD-0935": {"profile": "common", "key": "road_edges", "op": ">=", "target": 1, "unit": "عدد", "page": 86, "section": "3.2.7 ب", "source": "S086-01", "cases": []},
+  "RYD-0941": {"profile": "common", "key": "rear_sides", "op": "=", "target": 1, "unit": "عدد", "page": 86, "section": "3.2.7 ب", "source": "S086-05", "cases": []},
+  "RYD-0942": {"profile": "common", "key": "inner_many", "op": "REQUIRED", "target": true, "unit": null, "page": 86, "section": "3.2.7 ب", "source": "S086-06", "cases": []},
+  "RYD-0943": {"profile": "common", "key": "inner_triangle", "op": "REQUIRED", "target": true, "unit": null, "page": 86, "section": "3.2.7 ب", "source": "S086-07", "cases": []},
   "RYD-0948": {"profile": "common", "key": "rectangle", "op": "REQUIRED", "target": true, "unit": null, "page": 87, "section": "3.2.7 ب", "source": "S087-01", "cases": ["EX-18"]},
   "RYD-0949": {"profile": "common", "key": "angle_max", "op": "<=", "target": 120, "unit": "°", "page": 87, "section": "3.2.7 ب", "source": "S087-02", "cases": ["EX-18", "CF-25"]},
   "RYD-0950": {"profile": "common", "key": "angle_min", "op": ">=", "target": 60, "unit": "°", "page": 87, "section": "3.2.7 ب", "source": "S087-03", "cases": ["EX-18", "CF-25"]},
@@ -1007,17 +1010,20 @@ export const parcelRules={
   "RYD-1040": {"profile": "RYD-1040", "key": "plot_area", "op": ">=", "target": 1600, "unit": "م²", "page": 93, "section": "3.2.8", "source": "S093-25", "cases": []},
   "RYD-1041": {"profile": "RYD-1040", "key": "plot_width", "op": ">=", "target": 40, "unit": "م", "page": 93, "section": "3.2.8", "source": "S093-26", "cases": []}
 };
-const provisionNames={plot_area:'مساحة القطعة',plot_width:'عرض القطعة',units:'عدد الوحدات',road_edges:'حدود متصلة بالطريق',
+const innerKeys=['inner_many','inner_triangle'];
+const expandedKeys=['rear_sides',...innerKeys];
+const provisionNames={rear_sides:'عدد الجوانب الخلفية للقطعة غير المنتظمة',inner_many:'المستطيل الداخلي لأكثر من أربعة أضلاع',inner_triangle:'المستطيل الداخلي للمثلث',plot_area:'مساحة القطعة',plot_width:'عرض القطعة',units:'عدد الوحدات',road_edges:'حدود متصلة بالطريق',
   rectangle:'مستطيل أو مربع',angle_min:'أصغر زاوية داخلية',angle_max:'أكبر زاوية داخلية',entrances:'عدد المداخل',
   collector_direct:'مدخل مباشر على طريق تجميعي',junction_direct:'مدخل مباشر عند تقاطع أو إشارة',
   partition:'الفرز',subdivision:'التجزئة'};
 const verdicts={pass:'مطابق للبند',fail:'غير مطابق للبند',verify:'يحتاج تحققًا',missing:'دليل ناقص',incomplete:'فحص غير مكتمل',excluded:'مستبعد لعدم الانطباق'};
-const reasons={uncertain_turn:'نقطة شبه مستقيمة ضمن 0.05° من الاستقامة. راجع الرأس في ملف الرسم',geometry:'راجع صلاحية الحدود والتعارضات المكانية',scope:'تحقق من الوحدة ونوع الطبقة',
+const reasons={sides:'عدد أضلاع القطعة خارج نطاق البند',inner_conflict:'راجع الحدود أو تعدد الأشكال في طبقة MASAR_INNER',uncertain_turn:'نقطة شبه مستقيمة ضمن 0.05° من الاستقامة. راجع الرأس في ملف الرسم',geometry:'راجع صلاحية الحدود والتعارضات المكانية',scope:'تحقق من الوحدة ونوع الطبقة',
   ambiguous:'بيانات متعارضة أو تسمية ملتبسة',partial:'تلامس جزئي مع الطريق',irregular:'يلزم تحديد الواجهة للقطعة غير المنتظمة',
   reference:'تعذر فحص الطبقة المرجعية',spatial:'تعذر إكمال الفحص المكاني',
   'EX-18':'يطبق فحص الزوايا على الشكل غير المنتظم','CF-25':'تعارض عند الحد بين النص والرسم',regular:'القطعة مستطيلة أو مربعة'};
-const declarations=['entrances','units','partition','subdivision','collector_direct','junction_direct'];
+const declarations=['rear_sides','entrances','units','partition','subdivision','collector_direct','junction_direct'];
 function evidenceFor(r){
+  if(innerKeys.includes(r.key))return 'فحص شكل المضلع داخل القطعة في طبقة MASAR_INNER';
   if(declarations.includes(r.key))return 'بيان صريح من MASAR_FACTS في DXF';
   if(r.key==='road_edges')return 'أضلاع كاملة متصلة بحرم الطريق';
   if(r.key==='plot_width')return 'أقصر واجهة كاملة لقطعة مستطيلة بعد تأكيد اكتمال الطرق';
@@ -1055,7 +1061,7 @@ function checkCorners(ring){
   }
   const sign=turns.reduce((n,x)=>n+x,0)>0?1:-1;
   const angles=turns.map(t=>180-t*sign);
-  return {rectangle:angles.length===4&&angles.every(a=>Math.abs(a-90)<1e-8),
+  return {sides:angles.length,rectangle:angles.length===4&&angles.every(a=>Math.abs(a-90)<1e-8),
     angle_min:Math.min(...angles),angle_max:Math.max(...angles),
     ambiguous:angles.some(a=>Math.abs(180-a)<=0.05)};
 }
@@ -1063,9 +1069,10 @@ function checkCorners(ring){
 export function checkMatrix(result,body,invalid){
   const v=result.review,m=v.checks,profile=body.get('profile');
   if(!profile){if(m)invalid();return;}
-  if(!m||m.version!==1||m.profile!==profile||!m.rules||!m.summary?.counts||!Array.isArray(m.rows)||
+  const expanded=body.get('rule_matrix')==='2';
+  if(!m||m.version!==(expanded?2:1)||m.profile!==profile||!m.rules||!m.summary?.counts||!Array.isArray(m.rows)||
      m.rows.length!==result.analysis.results.length||m.roads_complete!==Boolean(body.get('road_layer')&&body.get('roads_complete')==='true'))invalid();
-  const codes=Object.keys(parcelRules).filter(id=>['common',profile].includes(parcelRules[id].profile));
+  const codes=Object.keys(parcelRules).filter(id=>(expanded||!expandedKeys.includes(parcelRules[id].key))&&['common',profile].includes(parcelRules[id].profile));
   if(codes.length!==Object.keys(m.rules).length)invalid();
   for(const id of codes){
     const r=m.rules[id];
@@ -1080,18 +1087,24 @@ export function checkMatrix(result,body,invalid){
       if(!item||!codes.includes(item.id)||!Object.hasOwn(count,item.state)||!validDecision(m.rules[item.id],item))invalid();
       const r=m.rules[item.id];
       if(item.handles!==undefined&&(
-        result.reader!=='dxf'||!declarations.includes(r.key)||!Array.isArray(item.handles)||
+        result.reader!=='dxf'||(!declarations.includes(r.key)&&!innerKeys.includes(r.key))||!Array.isArray(item.handles)||
         !item.handles.length||item.handles.length>4||
         item.handles.some(h=>typeof h!=='string'||!/^[0-9A-F]{1,16}$/.test(h))))invalid();
+      const extra=expandedKeys.includes(r.key);
+      const applies=shape&&!shape.ambiguous&&(r.key==='rear_sides'?!shape.rectangle:
+        r.key==='inner_many'?shape.sides>4:shape.sides===3);
       if(item.state==='excluded'){
         if(!shape||shape.ambiguous)invalid();
-        if(r.key==='rectangle'){
+        if(extra){
+          if(applies||item.value!==null||item.reason!==(r.key==='rear_sides'?'regular':'sides'))invalid();
+        }else if(r.key==='rectangle'){
           if(shape.rectangle||item.reason!=='EX-18')invalid();
         }else if(!['angle_min','angle_max'].includes(r.key)||!shape.rectangle||item.reason!=='regular')invalid();
       }
       if(['pass','fail'].includes(item.state)){
         if(!v.unit_hint||!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)||!ring||
            !result.analysis.relationships.complete||a.issues?.length||ctx?.outside||ctx?.road_overlap||v.context?.status==='incomplete')invalid();
+        if(extra&&(!applies||result.reader!=='dxf'||(innerKeys.includes(r.key)&&item.handles?.length!==1)))invalid();
         if(shape.ambiguous&&['angle_min','angle_max','rectangle','road_edges','plot_width'].includes(r.key))invalid();
         if(r.key==='rectangle'&&(!shape.rectangle||item.value!==true))invalid();
         if(['angle_min','angle_max'].includes(r.key)&&(shape.rectangle||Math.abs(item.value-shape[r.key])>1e-7))invalid();
@@ -1124,7 +1137,7 @@ function parcelState(m,i){
 }
 function ruleNote(x,r){
   const note=reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
-  return x.handles?.length?note+' · معرّفات نصوص DXF (حتى 4) '+x.handles.map(h=>'#'+h).join('، '):note;
+  return x.handles?.length?note+' · معرّفات عناصر DXF (حتى 4) '+x.handles.map(h=>'#'+h).join('، '):note;
 }
 function appendProvisions(doc,cell,m,i){
   const panel=doc.createElement('details'),title=doc.createElement('summary');

@@ -26,16 +26,20 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
     const d=(await res.json().catch(()=>null))?.detail;
     if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
       throw new Error('تختلف الوحدة المدخلة عن وحدة الإدراج في الملف ('+d.meters_per_unit+' متر لكل وحدة). تحقّق من مقياس الرسم قبل إعادة الفحص.');
+    if (d?.code==='hidden_layer') throw new Error('الطبقة مخفية أو مجمّدة. تحقّق من إعدادات ظهور الطبقة في ملف الرسم.');
     if (d?.code==='non_plan_layer')
       throw new Error('يشير الاسم إلى طبقة الجدول أو مفتاح الرسم. اختر طبقة حدود القطع.');
     if (d?.code==='no_supported_boundaries' && Array.isArray(d.layers)) {
       const layers=d.layers.slice(0,30).filter(n=>typeof n==='string' && n.length<=255 && n.trim() &&
         !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(n));
+      const diagnostic=geometrySummary(d.geometry_review);
+      if(diagnostic) throw new Error('لا توجد قطع قابلة للحكم في الطبقة المختارة. '+diagnostic+(layers.length?' | طبقات أخرى للفحص — '+layers.join('، '):''));
       throw new Error(layers.length
         ? 'لم نجد حدودًا مدعومة في الطبقة المختارة. تحقّق من أسماء الطبقات التالية قبل اختيار إحداها، فقد تشمل حدود الموقع. '+layers.join('، ')
         : 'لم نجد مضلعات مغلقة مستقيمة مدعومة. تحقّق من طبقة الرسم ونوع العناصر.');
     }
   }
+  if (res.status===504) throw new Error('انتهت مهلة تحويل الرسم. جرّب تصدير الطبقة المطلوبة بصيغة DXF.');
   if (!res.ok) throw new Error(({401:'رمز الدخول غير صحيح',413:'الملف كبير جدًا',415:'صيغة الملف غير مدعومة',422:'تعذر قراءة الملف أو الطبقة أو المدخلات',503:'الخادم غير جاهز أو المحول غير مفعّل'})[res.status] || 'تعذر إتمام التحليل ('+res.status+')');
   const result=await res.json();
   const a=result?.analysis;
@@ -75,6 +79,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch) {
   }
   if (!states.every(state=>counted[state]===a.counts[state])) invalid();
   validateSpatial(a,invalid);
+  geometrySummary(result.geometry_review);
   return result;
 }
 export function formatArea(value, minimum) {
@@ -110,7 +115,9 @@ if (typeof document!=='undefined') {
     try {
       const body=buildPayload($('file').files[0],$('layer').value,$('unit').value,$('min').value,$('reference').value);
       const result=await submitPlan(apiOrigin(window.location),$('access').value,body);
-      const a=result.analysis;$('scope').textContent='فحص المساحة فقط، باستخدام مضلعات LWPOLYLINE المغلقة والمستقيمة والوحدات المدخلة. مستبعد: '+result.skipped_polylines;
+      const a=result.analysis, diagnostic=geometrySummary(result.geometry_review);
+      $('scope').textContent='فحص أولي للمضلعات المستقيمة المغلقة على الطبقة '+result.selected_layer+' وفق الوحدات المدخلة.'+
+        (diagnostic?' '+diagnostic:' عدد الخطوط المركبة المستبعدة '+result.skipped_polylines);
       $('summary').textContent='مطابق للحد: '+a.counts.pass+' | أقل من الحد: '+a.counts.fail+' | يحتاج مراجعة: '+a.counts.needs_review+contactSummary(a.relationships);
       $('rows').replaceChildren();
       for(const row of a.results){const tr=document.createElement('tr');tr.dataset.status=row.status;
@@ -120,7 +127,7 @@ if (typeof document!=='undefined') {
         $('rows').append(tr);}
       $('results').hidden=false;$('status').textContent=a.results.some(r=>r.reason==='Site boundary only')
         ? 'الطبقة المختارة قد تمثل حدود الموقع. لا تستخدم المساحة المعروضة لإثبات مطابقة قطع الأراضي.'
-        : completionText(result.skipped_polylines,a.counts.needs_review);
+        : diagnostic?'فحص جزئي. راجع تفاصيل العناصر خارج فحص المساحة.':completionText(result.skipped_polylines,a.counts.needs_review);
     } catch(error){$('status').textContent=error.name==='TimeoutError'?'انتهت مهلة الخادم. حاول مرة أخرى.':error.message;}
     finally{button.disabled=false;$('access').value='';}
   });
@@ -187,4 +194,48 @@ export function contactSummary(r) {
   if (!r.complete) return ' | لم يكتمل فحص العلاقات المكانية';
   const length=r.shared_edges.reduce((n,pair)=>n+pair[2],0);
   return ' | مجموع أطوال الحدود المشتركة بين أزواج المضلعات المفحوصة '+formatArea(length)+' م | حالات التلامس النقطي '+r.point_contacts.length;
+}
+
+export function geometrySummary(review) {
+  if (review==null) return '';
+  const bad=()=>{throw new Error('تعذر التحقق من إحصاءات عناصر الرسم');};
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  if (!count(review.line_count)||!review.excluded||typeof review.excluded!=='object'||Array.isArray(review.excluded)) bad();
+  const labels=new Map(Object.entries({
+    open:'غير مغلقة', curved:'منحنية', nonplanar:'خارج مستوى الرسم', hidden:'مخفية',
+    short:'رؤوس غير كافية', oversized:'تجاوز عدد الرؤوس', ARC:'أقواس', CIRCLE:'دوائر',
+    SPLINE:'منحنيات', ELLIPSE:'أشكال بيضاوية', INSERT:'بلوكات', HATCH:'تهشير',
+    POLYLINE_2D:'خطوط مركبة ثنائية', POLYLINE_3D:'خطوط مركبة ثلاثية'
+  }));
+  const notes=[];
+  for(const [key,n] of Object.entries(review.excluded)) {
+    if (!count(n)) bad();
+    if(n) notes.push((labels.get(key)||'عناصر أخرى')+' '+n);
+  }
+  const text=notes.length?['عناصر خارج فحص المساحة — '+notes.join('، ')]:[];
+  const lines=review.lines;
+  if(!review.line_count && (lines||review.line_error)) bad();
+  if(review.line_count) {
+    text.push('خطوط منفصلة '+review.line_count);
+    if(review.line_error) {
+      if(lines || !['line_limit','review_limit'].includes(review.line_error)) bad();
+      text.push('تجاوز تجميع الخطوط حد المعالجة. راجع الطبقة على أجزاء مع فحص الحدود المشتركة بينها');
+    } else {
+      if(lines?.status!=='needs_review'||!Array.isArray(lines.areas_m2)||
+          lines.areas_m2.length>review.line_count || !lines.areas_m2.every(v=>Number.isFinite(v)&&v>0)) bad();
+      const stats={ambiguous_faces:'أشكال ملتبسة',nested_faces:'أشكال متداخلة داخليًا',
+        invalid_edges:'خطوط غير صالحة',duplicate_edges:'خطوط مكررة',dangling_edges:'خطوط معلّقة',
+        cut_edges:'خطوط واصلة خارج المضلعات',invalid_rings:'حلقات غير صالحة'};
+      for(const [key,label] of Object.entries(stats)) {
+        if(!count(lines[key])) bad();
+        if(lines[key]) text.push(label+' '+lines[key]);
+      }
+      const areas=lines.areas_m2;
+      if(areas.length) {
+        const sample=areas.slice(0,5).map(v=>formatArea(v)).join('، ');
+        text.push('أشكال مرشحة للمراجعة فقط '+areas.length+' — '+(areas.length>5?'أول خمس مساحات ':'المساحات ')+sample+' م². لم تدخل في أحكام المطابقة');
+      } else text.push('لم تُستخلص حدود موثوقة من الخطوط المنفصلة');
+    }
+  }
+  return text.join(' | ');
 }

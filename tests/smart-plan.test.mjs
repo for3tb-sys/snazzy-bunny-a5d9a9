@@ -142,3 +142,40 @@ test('summarizes contacts without claiming road frontage',async()=>{
   assert.match(contactSummary({complete:true,shared_edges:[[0,1,10],[1,2,2.5]],point_contacts:[[0,2]]}),/12.50.*1/);
   assert.equal(contactSummary(undefined),'');
 });
+
+const lineAudit=()=>({line_count:4,excluded:{ARC:2,open:1},lines:{
+  status:'needs_review',areas_m2:[400],nested_faces:0,ambiguous_faces:0,
+  invalid_edges:0,duplicate_edges:0,dangling_edges:0,cut_edges:0,invalid_rings:0}});
+test('separates inferred geometry from parcel judgments',async()=>{
+  await assert.rejects(rejectCad({code:'no_supported_boundaries',layers:[],geometry_review:lineAudit()}),/400.00.*لم تدخل/);
+});
+test('localizes exclusions without showing unknown codes',async()=>{
+  const {geometrySummary}=await import('../smart-plan.mjs');
+  const a=lineAudit();a.excluded.untrusted=4;
+  const label=geometrySummary(a);
+  assert.match(label,/أقواس 2.*غير مغلقة 1/);
+  assert.doesNotMatch(label,/untrusted/);
+});
+test('rejects malformed diagnostic counts and inferred areas',async()=>{
+  const {geometrySummary}=await import('../smart-plan.mjs');
+  const a=lineAudit();a.lines.areas_m2=[-1];
+  assert.throws(()=>geometrySummary(a),/إحصاءات/);
+  assert.throws(()=>geometrySummary({line_count:-2,excluded:{}}),/إحصاءات/);
+});
+test('reports review budget limits separately',async()=>{
+  const {geometrySummary}=await import('../smart-plan.mjs');
+  assert.match(geometrySummary({line_count:20001,excluded:{},line_error:'line_limit'}),/حد المعالجة/);
+});
+test('explains frozen layers',async()=>{
+  await assert.rejects(rejectCad({code:'hidden_layer'}),/مجمّدة/);
+});
+test('conversion timeout suggests DXF',async()=>{
+  const body=buildPayload(sample,'PARCEL',1,400,'test');
+  await assert.rejects(submitPlan('http://127.0.0.1:8000','test-only',body,
+    async()=>new Response('',{status:504})),/DXF/);
+});
+test('shows ambiguity and dangles instead of counting empty faces',async()=>{
+  const {geometrySummary}=await import('../smart-plan.mjs');
+  const a=lineAudit();Object.assign(a.lines,{areas_m2:[],ambiguous_faces:1,dangling_edges:2});
+  assert.match(geometrySummary(a),/ملتبسة 1.*معلّقة 2.*لم تُستخلص/);
+});

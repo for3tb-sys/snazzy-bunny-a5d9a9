@@ -573,3 +573,19 @@ test('v1 keeps the prior rule set and totals',()=>{
   m.summary.counts.excluded=2;
   checkMatrix(result,data,()=>{throw Error('v1');});
 });
+
+import {safeBlankSheet,readParcelSheet} from '../smart-plan.mjs';
+const sheetHeader='feature_index,parcel_key,boundary_handle,area_m2,units,partition\r\n';
+const sheetRow='0,P-'+'a'.repeat(64)+',H-A2,m2:123.000000,,\r\n';
+test('download only empty server templates with safe identifiers',()=>{
+  assert.ok(safeBlankSheet(sheetHeader+sheetRow));
+  assert.ok(safeBlankSheet(sheetHeader+sheetRow.replace('H-A2','')));
+  for(const x of [sheetHeader,sheetHeader+sheetRow.replace('H-A2','=1'),sheetHeader+sheetRow.replace(',,',',3,'),undefined])
+    assert.equal(safeBlankSheet(x),false);
+});
+test('only import bounded UTF-8 parcel CSV files',async()=>{
+  const content=sheetHeader+sheetRow;
+  assert.equal(await readParcelSheet(new File(['\ufeff',content],'lots.csv')),content);
+  for(const f of [new File([content],'lots.xlsx'),new File(['wrong'],'lots.csv'),new File([],'lots.csv')])
+    await assert.rejects(readParcelSheet(f));
+});

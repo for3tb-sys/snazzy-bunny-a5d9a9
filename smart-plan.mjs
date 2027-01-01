@@ -38,6 +38,7 @@ export async function submitPlan(origin, token, body, fetcher=fetch, signal) {
   if (res.status===422) {
     const d=(await res.json().catch(()=>null))?.detail;
     if(d?.code==='reference_layers') throw new Error('اختر طبقات مختلفة للقطع والموقع والطرق في ملف DXF.');
+    if(d?.code==='invalid_parcel_sheet_or_scope') throw new Error('راجع نطاق القطع ووحدات الرسم والجدول. استخدم قالبًا من الرسم والفئة نفسيهما دون تغيير أعمدة الربط أو تكرار الصفوف.');
     if(d?.code==='scope_or_rule_conflict') throw new Error('تعارضت الفئة أو المساحة أو نطاق التطبيق مع دليل الفحص.');
     if (d?.code==='unit_conflict' && Number.isFinite(d.meters_per_unit) && d.meters_per_unit>0)
       throw new Error('تختلف الوحدة المدخلة عن وحدة الإدراج في الملف ('+d.meters_per_unit+' متر لكل وحدة). تحقّق من مقياس الرسم قبل إعادة الفحص.');
@@ -140,6 +141,23 @@ export function completionText(skipped, review) {
   return 'اكتمل الفحص الأولي للمضلعات المدعومة.';
 }
 
+export async function readParcelSheet(file){
+  if(!/\.csv$/i.test(file.name)||!file.size||file.size>900000)
+    throw new Error('اختر جدول CSV غير فارغ بحجم لا يتجاوز 900 كيلوبايت.');
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+  if(!text.startsWith('feature_index,parcel_key,boundary_handle,area_m2,')||text.length>750000)
+    throw new Error('استخدم قالب مسار الأصلي واحفظه بترميز UTF-8.');
+  return text;
+}
+export function safeBlankSheet(text){
+  if(typeof text!=='string'||text.length>750000)return false;
+  const [header,...lines]=text.trimEnd().split(/\r?\n/);
+  const fields=header.split(',').slice(4);
+  return header.startsWith('feature_index,parcel_key,boundary_handle,area_m2,')&&
+    fields.every(k=>declarations.includes(k)||k==='unit_areas')&&lines.length>0&&lines.length<=2000&&
+    lines.every(line=>/^\d+,P-[a-f0-9]{64},(?:H-[A-F0-9]{1,16})?,m2:\d+\.\d{6},+$/.test(line)&&line.split(',').length===fields.length+4);
+}
+
 export function bindReview(document,location,send=submitPlan) {
   const $=id=>document.getElementById(id), form=$('cad-form');
   const report=$('profile') ? setupReport(document,$) : null;
@@ -224,7 +242,12 @@ export function bindReview(document,location,send=submitPlan) {
     discard();
     $('status').textContent=message;
   }
+  $('sheet-clear')?.addEventListener('click',()=>{
+    $('sheet-file').value='';$('confirmed').checked=false;
+    cancel('أُزيل الجدول. أكّد المدخلات قبل إعادة الفحص.');
+  });
   form.addEventListener('input',event=>{
+    if($('sheet-file')&&[$('file'),$('profile'),$('layer'),$('unit')].includes(event.target))$('sheet-file').value='';
     if(event.target===$('access')) return;
     if($('roads-complete')&&[ $('file'),$('road-layer'),$('layer') ].includes(event.target)) $('roads-complete').checked=false;
     if(report && [ $('file'),$('layer') ].includes(event.target)){
@@ -260,6 +283,12 @@ export function bindReview(document,location,send=submitPlan) {
       report?.prepare(body);
       const token=$('access').value;
       $('access').value='';
+      const sheet=$('sheet-file')?.files?.[0];
+      if(sheet){
+        if(!body.get('profile'))throw new Error('اختر فئة القطع قبل إرفاق الجدول.');
+        body.set('parcel_sheet',await readParcelSheet(sheet));
+        if(active!==controller)return;
+      }
       const result=await send(apiOrigin(location),token,body,fetch,controller.signal);
       if(active!==controller) return;
       const a=result.analysis, diagnostic=geometrySummary(result.geometry_review);
@@ -757,6 +786,9 @@ function setupReport(doc,$){
   }
   function update(){
     const rule=profiles[selector.value];
+    if($('sheet-panel')){
+      $('sheet-panel').hidden=!rule;$('sheet-file').value='';$('sheet-export').checked=false;
+    }
     $('scope-label').hidden=!rule;
     $('in-scope').required=!!rule;
     $('in-scope').checked=false;
@@ -779,12 +811,14 @@ function setupReport(doc,$){
     if(site)body.set('site_layer',site);
     if(road)body.set('road_layer',road);
     if(road&&$('roads-complete')?.checked)body.set('roads_complete','true');
+    if(code&&$('sheet-export')?.checked)body.set('export_sheet','true');
     body.set('rule_matrix','2');
     body.set('review_v2','true');body.set('profile',code);
     body.set('scope_confirmed',String($('in-scope').checked));
     body.set('parcel_confirmed',String($('parcels').checked));
   }
   function discard(){
+    if($('sheet-save')){$('sheet-save').hidden=true;$('sheet-save').onclick=null;}
     agents?.dispose();agents=null;
     if($('matrix')){$('matrix').hidden=true;$('rates').textContent='';}
     $('evidence').hidden=true;
@@ -793,6 +827,14 @@ function setupReport(doc,$){
   }
   function render(result,body){
     const v=result.review,a=result.analysis,checks=audit(result);
+    if($('sheet-save')&&body.get('export_sheet')==='true'&&safeBlankSheet(v.parcel_sheet)){
+      const button=$('sheet-save');button.hidden=false;
+      button.onclick=()=>{
+        const link=doc.createElement('a');
+        const url=URL.createObjectURL(new Blob(['\ufeff',v.parcel_sheet],{type:'text/csv;charset=utf-8'}));
+        link.href=url;link.download='Masar-parcels.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      };
+    }
     const when=new Date().toISOString();
     if(v.checks){
       $('matrix').hidden=false;
@@ -1086,6 +1128,8 @@ export function checkMatrix(result,body,invalid){
     for(const item of row){
       if(!item||!codes.includes(item.id)||!Object.hasOwn(count,item.state)||!validDecision(m.rules[item.id],item))invalid();
       const r=m.rules[item.id];
+      const fromSheet=item.declaration_source==='sheet'||item.declaration_source==='cad_and_sheet';
+      if(item.declaration_source!==undefined&&(!fromSheet||!declarations.includes(r.key)||!body.get('parcel_sheet')||item.feature_index!==i))invalid();
       if(item.handles!==undefined&&(
         result.reader!=='dxf'||(!declarations.includes(r.key)&&!innerKeys.includes(r.key))||!Array.isArray(item.handles)||
         !item.handles.length||item.handles.length>4||
@@ -1104,7 +1148,7 @@ export function checkMatrix(result,body,invalid){
       if(['pass','fail'].includes(item.state)){
         if(!v.unit_hint||!v.parcel_confirmed||!['parcel','unknown'].includes(v.kind)||!ring||
            !result.analysis.relationships.complete||a.issues?.length||ctx?.outside||ctx?.road_overlap||v.context?.status==='incomplete')invalid();
-        if(extra&&(!applies||result.reader!=='dxf'||(innerKeys.includes(r.key)&&item.handles?.length!==1)))invalid();
+        if(extra&&(!applies||(result.reader!=='dxf'&&!fromSheet)||(innerKeys.includes(r.key)&&item.handles?.length!==1)))invalid();
         if(shape.ambiguous&&['angle_min','angle_max','rectangle','road_edges','plot_width'].includes(r.key))invalid();
         if(r.key==='rectangle'&&(!shape.rectangle||item.value!==true))invalid();
         if(['angle_min','angle_max'].includes(r.key)&&(shape.rectangle||Math.abs(item.value-shape[r.key])>1e-7))invalid();
@@ -1112,7 +1156,7 @@ export function checkMatrix(result,body,invalid){
         if(r.key==='plot_area'&&Math.abs(item.value-checkArea(ring))>Math.max(1e-7,item.value*1e-8))invalid();
         if(r.key==='plot_width'&&(!m.roads_complete||!ctx||ctx.partial_edge||ctx.shortest_edge!==item.value))invalid();
         if(r.key==='road_edges'&&(!ctx||ctx.partial_edge||ctx.full_edges!==item.value||(!item.value&&!m.roads_complete)))invalid();
-        if(declarations.includes(r.key)&&result.reader!=='dxf')invalid();
+        if(declarations.includes(r.key)&&result.reader!=='dxf'&&!fromSheet)invalid();
       }
       count[item.state]++;
     }
@@ -1136,7 +1180,7 @@ function parcelState(m,i){
   return ['fail','incomplete','verify','missing','pass'].find(k=>row.some(x=>x.state===k))||'verify';
 }
 function ruleNote(x,r){
-  const note=reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
+  const note=(x.declaration_source? (x.declaration_source==="sheet"?"إفادة من الجدول":"إفادة من الرسم والجدول")+(x.state==="verify"?" · راجع التعارض":""):"")||reasons[x.reason]||((x.state==='missing'||x.state==='verify')?'يلزم '+evidenceFor(r):evidenceFor(r));
   return x.handles?.length?note+' · معرّفات عناصر DXF (حتى 4) '+x.handles.map(h=>'#'+h).join('، '):note;
 }
 function appendProvisions(doc,cell,m,i){
